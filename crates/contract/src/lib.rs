@@ -578,6 +578,9 @@ pub enum QuizStatus {
     /// An agent is writing the questions.
     Writing,
     Ready,
+    /// Unanswered questions an older quiz asked to be typed are being rewritten as multiple choice; it goes back
+    /// to Ready (not started) or InProgress after.
+    Rewriting,
     InProgress,
     /// Submitted; agent-graded answers may still be pending.
     Grading,
@@ -627,6 +630,17 @@ pub struct Answer {
     /// What the learner added on the feedback ("I mixed up the sign"); the tutor reads it with their mistakes.
     #[serde(default)]
     pub note: String,
+    /// Said "Not sure" or "I don't know" instead of picking: `response` is empty and it counts as wrong.
+    #[serde(default)]
+    pub pass: Option<AnswerPass>,
+}
+
+/// Instead of a choice, like Find what you know: "Not sure" (seen it, can't answer it) or "I don't know".
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum AnswerPass {
+    NotSure,
+    DontKnow,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
@@ -643,6 +657,10 @@ pub struct AnswerInput {
     pub question_id: Id,
     pub response: String,
     pub elapsed_ms: u32,
+    /// "Not sure" / "I don't know" instead of a choice (`response` is then ignored).
+    #[serde(default)]
+    #[specta(optional)]
+    pub pass: Option<AnswerPass>,
 }
 
 /// What the learner says on the feedback after an answer (`POST /quizzes/{id}/reflect`).
@@ -1694,7 +1712,7 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         Course, CourseSettings, Gating, Source, SourceKind, Unit, SourceRef, Pos, Prereq, UnitStatus, UnitState,
         CourseGraph, Card, CardKind, Origin, Memory, Phase, Rating, Confidence, ReviewLog, ReviewItem, ReviewReason,
         NextDue, ReviewQueue, ReviewQuery, GradeInput, GradeResult, CheckRequest, CheckResult, Verdict, QuizKind,
-        QuestionKind, Difficulty, FeedbackTiming, QuizConfig, Question, QuizStatus, Quiz, Answer, GradedBy,
+        QuestionKind, Difficulty, FeedbackTiming, QuizConfig, Question, QuizStatus, Quiz, Answer, AnswerPass, GradedBy,
         AnswerInput, AnswerReflection, Plan, PlanDay, PlanItem, PlanItemKind, PlanFit, DayOverride, Insights, ForecastPoint,
         CalibrationBin, Mistake, WeakObjective, ActivityPoint, ChatRole, ChatStatus, Chat, ChatMessage, Author,
         ToolNote, Widget, WidgetKind, WidgetReply, WidgetCheck, WidgetChecked, StuckRung, LessonStep, WorkedStep, LessonChoice, LessonResponse,

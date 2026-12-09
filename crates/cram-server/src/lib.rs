@@ -145,6 +145,23 @@ pub async fn start(config: Config, shutdown: CancellationToken) -> anyhow::Resul
         });
     }
 
+    // Unfinished quizzes from before every question was multiple choice get their typed questions rewritten.
+    {
+        let app = Arc::clone(&app);
+        tokio::spawn(async move {
+            match app.db.call(|c| db::open_quizzes(c)).await {
+                Ok(quizzes) => {
+                    for q in quizzes {
+                        if let Err(e) = agent::workers::ensure_mcq(&app, q).await {
+                            tracing::warn!("turning a quiz's typed questions into multiple choice: {e}");
+                        }
+                    }
+                }
+                Err(e) => tracing::warn!("listing unfinished quizzes: {e}"),
+            }
+        });
+    }
+
     let url = format!("http://{addr}/");
     tracing::info!("CRAM on {url} (data: {})", app.data.display());
     if config.open

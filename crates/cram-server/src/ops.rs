@@ -521,6 +521,11 @@ impl App {
                     }
                     QuizStatus::InProgress => {}
                     QuizStatus::Writing => return Err(ApiErr::conflict("The questions are still being written.")),
+                    QuizStatus::Rewriting => {
+                        return Err(ApiErr::conflict(
+                            "Some questions are being turned into multiple choice; one moment.",
+                        ));
+                    }
                     QuizStatus::Failed => return Err(ApiErr::conflict("This quiz could not be written.")),
                     QuizStatus::Grading | QuizStatus::Done => {
                         return Err(ApiErr::conflict("This quiz is already finished."));

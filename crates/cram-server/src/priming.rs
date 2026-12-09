@@ -888,7 +888,12 @@ enum ProveItPlan {
 }
 
 fn prove_it_plan(unproven: Vec<Id>, unfinished: &[Quiz]) -> ProveItPlan {
-    if let Some(q) = unfinished.iter().find(|q| matches!(q.status, QuizStatus::InProgress | QuizStatus::Grading)) {
+    let taken = |q: &Quiz| match q.status {
+        QuizStatus::InProgress | QuizStatus::Grading => true,
+        QuizStatus::Rewriting => q.started_at.is_some(),
+        _ => false,
+    };
+    if let Some(q) = unfinished.iter().find(|q| taken(q)) {
         return ProveItPlan::Keep(q.id.clone());
     }
     let wanted: HashSet<&Id> = unproven.iter().collect();

@@ -802,6 +802,11 @@ pub fn quiz(c: &Connection, id: &str) -> ApiResult<Quiz> {
     one(c, "SELECT * FROM quizzes WHERE id = ?1", [id], quiz_row, "Quiz")
 }
 
+/// Every quiz not yet finished (Ready, InProgress, or left Rewriting), across courses.
+pub fn open_quizzes(c: &Connection) -> ApiResult<Vec<Quiz>> {
+    all(c, "SELECT * FROM quizzes WHERE status IN ('ready', 'inProgress', 'rewriting')", [], quiz_row)
+}
+
 pub fn insert_quiz(c: &Connection, q: &Quiz) -> ApiResult<()> {
     c.execute(
         "INSERT INTO quizzes (id, course_id, title, config, status, questions, answers, score, passed, created_at, \

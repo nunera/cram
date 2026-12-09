@@ -46,13 +46,20 @@ export type Answer = {
 	elapsedMs: number,
 	/**  What the learner added on the feedback ("I mixed up the sign"); the tutor reads it with their mistakes. */
 	note?: string,
+	/**  Said "Not sure" or "I don't know" instead of picking: `response` is empty and it counts as wrong. */
+	pass?: AnswerPass | null,
 };
 
 export type AnswerInput = {
 	questionId: string,
 	response: string,
 	elapsedMs: number,
+	/**  "Not sure" / "I don't know" instead of a choice (`response` is then ignored). */
+	pass?: AnswerPass | null,
 };
+
+/**  Instead of a choice, like Find what you know: "Not sure" (seen it, can't answer it) or "I don't know". */
+export type AnswerPass = "notSure" | "dontKnow";
 
 /**  What the learner says on the feedback after an answer (`POST /quizzes/{id}/reflect`). */
 export type AnswerReflection = {
@@ -1091,7 +1098,12 @@ export type QuizKind =
 
 export type QuizStatus = 
 /**  An agent is writing the questions. */
-"writing" | "ready" | "inProgress" | 
+"writing" | "ready" | 
+/**
+ *  Unanswered questions an older quiz asked to be typed are being rewritten as multiple choice; it goes back
+ *  to Ready (not started) or InProgress after.
+ */
+"rewriting" | "inProgress" | 
 /**  Submitted; agent-graded answers may still be pending. */
 "grading" | "done" | "failed";
 

@@ -443,8 +443,10 @@ async fn create_quiz(State(app): S, Path(id): Path<String>, Json(cfg): Json<Quiz
     Ok(Json(workers::create_quiz(&app, id, cfg).await?))
 }
 
+/// Opening a quiz that still has typed questions turns them into multiple choice first.
 async fn quiz(State(app): S, Path(id): Path<String>) -> J<Quiz> {
-    Ok(Json(app.db.call(move |c| db::quiz(c, &id)).await?))
+    let q = app.db.call(move |c| db::quiz(c, &id)).await?;
+    Ok(Json(workers::ensure_mcq(&app, q).await?))
 }
 
 async fn delete_quiz(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCode> {

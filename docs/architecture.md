@@ -212,9 +212,9 @@ modified.
 | POST `/review/check` | `CheckRequest` → `CheckResult` (agent judges a typed answer; ≤ ~10 s) |
 | GET `/courses/:id/quizzes` | → `Quiz[]` (newest first) |
 | POST `/courses/:id/quizzes` | `QuizConfig` → `Quiz` (status Writing; an agent writes questions; `QuizChanged` when Ready/Failed) |
-| GET `/quizzes/:id` | → `Quiz` |
+| GET `/quizzes/:id` | → `Quiz` (an unfinished quiz with unanswered non-mcq questions from before quizzes were all mcq goes Rewriting while the quiz writer turns just those into mcq, or without an agent a number answer gets slip distractors and the rest are dropped; back to Ready/InProgress with `QuizChanged`. Also run for every unfinished quiz at startup) |
 | POST `/quizzes/:id/start` | → `Quiz` (InProgress, started_at) |
-| POST `/quizzes/:id/answer` | `AnswerInput` → `Answer` (auto-graded now, or Pending and graded by an agent in the background) |
+| POST `/quizzes/:id/answer` | `AnswerInput` → `Answer` (auto-graded now, or Pending and graded by an agent in the background; `pass` "Not sure" / "I don't know" stores an empty response, score 0 and the marker) |
 | POST `/quizzes/:id/finish` | → `Quiz` (Grading until every answer is graded, then Done; a passed Checkpoint sets the unit's `mastered_at`, a passed Placement sets `tested_out`) |
 | DELETE `/quizzes/:id` | → 204 |
 | GET `/courses/:id/plan` | → `Plan` |

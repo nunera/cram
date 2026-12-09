@@ -391,6 +391,7 @@ fn sharer() -> Local {
             graded_by: GradedBy::Auto,
             elapsed_ms: 1000,
             note: "LEAKED-NOTE".into(),
+            pass: None,
         }],
         score: Some(1.0),
         passed: Some(true),

@@ -33,6 +33,8 @@ pub struct Agents {
     /// The warm grader for `/review/check`.
     pub grader: tokio::sync::Mutex<Option<Worker>>,
     grading: Mutex<HashSet<String>>,
+    /// Quizzes whose typed questions are being rewritten as multiple choice.
+    rewriting: Mutex<HashSet<String>>,
     procs: Mutex<Vec<Weak<Omp>>>,
 }
 
@@ -61,6 +63,7 @@ impl Agents {
             spawn_lock: tokio::sync::Mutex::new(()),
             grader: tokio::sync::Mutex::new(None),
             grading: Mutex::default(),
+            rewriting: Mutex::default(),
             procs: Mutex::default(),
         }
     }
@@ -175,6 +178,15 @@ impl Agents {
 
     pub fn end_grading(&self, quiz_id: &str) {
         lock(&self.grading).remove(quiz_id);
+    }
+
+    /// Marks a quiz as having its questions rewritten; false when it already is.
+    pub fn begin_rewriting(&self, quiz_id: &str) -> bool {
+        lock(&self.rewriting).insert(quiz_id.to_owned())
+    }
+
+    pub fn end_rewriting(&self, quiz_id: &str) {
+        lock(&self.rewriting).remove(quiz_id);
     }
 
     /// Closes every omp (stdin EOF), waits briefly for them to exit, then kills the rest.

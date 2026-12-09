@@ -340,11 +340,11 @@ export function resumeStep(store: CourseStore): Step | null {
 		}
 		case 'quiz': {
 			const q = store.quizOf(last.quizId).value;
-			if (!q || (q.status !== 'writing' && q.status !== 'ready' && q.status !== 'inProgress')) return null;
+			if (!q || (q.status !== 'writing' && q.status !== 'ready' && q.status !== 'inProgress' && q.status !== 'rewriting')) return null;
 			const kind = q.config.kind;
 			const label = kind === 'placement' && q.title.startsWith('Prove it') ? 'Prove it' : kind === 'mock' ? 'Mock exam' : `${quizKindLabel(kind)} quiz`;
 			const n = q.questions.length;
-			const detail = q.status === 'writing' ? 'questions being written' : q.status === 'ready' ? `${n} questions, not started` : `${q.answers.length} of ${n} answered`;
+			const detail = q.status === 'writing' ? 'questions being written' : q.status === 'rewriting' ? 'turning into multiple choice' : q.status === 'ready' ? `${n} questions, not started` : `${q.answers.length} of ${n} answered`;
 			return { label, detail, run: () => void goto(`/c/${store.id}/quiz/${q.id}`) };
 		}
 		case 'prime': {

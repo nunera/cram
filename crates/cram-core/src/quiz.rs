@@ -529,6 +529,157 @@ pub fn default_config(kind: QuizKind, unit_ids: Vec<Id>, course: &Course) -> Qui
     }
 }
 
+// ───────────────────────── legacy questions → multiple choice ─────────────────────────
+
+/// Unanswered questions of an unfinished quiz that aren't multiple choice. Quizzes written before every question
+/// was mcq asked for typed answers (numeric, short, problem…); the learner never types, so these are rewritten
+/// as mcq before they're shown. Answered questions stay as they were.
+pub fn to_mcq(quiz: &Quiz) -> Vec<&Question> {
+    if !matches!(quiz.status, QuizStatus::Ready | QuizStatus::InProgress | QuizStatus::Rewriting) {
+        return Vec::new();
+    }
+    let answered: HashSet<&str> = quiz.answers.iter().map(|a| a.question_id.as_str()).collect();
+    quiz.questions.iter().filter(|q| q.kind != QuestionKind::Mcq && !answered.contains(q.id.as_str())).collect()
+}
+
+/// The quiz writer's job for [`to_mcq`]'s questions: each rewritten as one mcq on the same objective, its model
+/// answer the right choice and three distractors from typical mistakes, delivered with `submit_questions` in order.
+pub fn rewrite_request(questions: &[&Question]) -> String {
+    let n = questions.len();
+    let mut m = format!(
+        "Rewrite these {n} quiz question(s) as multiple choice: the learner never types an answer.\n\
+         For each, write one mcq question that:\n\
+         - keeps its unitId and objective (verbatim), its idea and its difficulty;\n\
+         - asks the prompt so it can be answered by picking (drop \"show your steps\" and the like);\n\
+         - has 4 choices: the model answer below as the correct one (as short as a choice can be) and 3 plausible \
+         distractors from typical mistakes on this question;\n\
+         - keeps the explanation as the why, naming the tempting wrong choices.\n"
+    );
+    for (i, q) in questions.iter().enumerate() {
+        m.push_str(&format!(
+            "\n## Question {} (unitId: {}, was {:?}, difficulty {})\nObjective: {}\nPrompt:\n{}\nModel answer:\n{}\n",
+            i + 1,
+            q.unit_id,
+            q.kind,
+            q.difficulty,
+            q.objective,
+            q.prompt,
+            if q.choices.is_empty() { q.answer.clone() } else { shown_answer(q) },
+        ));
+        if !q.explanation.trim().is_empty() {
+            m.push_str(&format!("Explanation:\n{}\n", q.explanation));
+        }
+    }
+    m.push_str(&format!(
+        "\nCall `submit_questions` once with exactly {n} mcq question(s), in this order (question 1 first)."
+    ));
+    m
+}
+
+/// A choice question's answer as the text of its right choice(s).
+fn shown_answer(q: &Question) -> String {
+    q.answer
+        .split(',')
+        .map(|i| i.trim().parse::<usize>().ok().and_then(|i| q.choices.get(i)).cloned().unwrap_or_else(|| i.to_owned()))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// The writer's mcq questions for `targets`, paired by order. Each keeps its original's id, unit, objective and
+/// difficulty (and explanation when the new one has none); a missing one is None (skipped).
+pub fn adopt_rewrite(targets: &[Question], written: Vec<Question>) -> Vec<(Id, Option<Question>)> {
+    let mut written = written.into_iter();
+    targets
+        .iter()
+        .map(|t| {
+            let q = written.next().filter(|q| q.kind == QuestionKind::Mcq).map(|q| Question {
+                id: t.id.clone(),
+                unit_id: t.unit_id.clone(),
+                objective: t.objective.clone(),
+                difficulty: t.difficulty,
+                explanation: if q.explanation.trim().is_empty() { t.explanation.clone() } else { q.explanation },
+                tolerance: 0.0,
+                ..q
+            });
+            (t.id.clone(), q)
+        })
+        .collect()
+}
+
+/// The mcq a legacy question becomes without an agent, when its data alone makes one: a number answer with three
+/// results of typical slips (sign, inverted ratio, factor of 2, off by one, factor of 10); a true/false or a
+/// one-answer pick as its own choices. None: it can't be made fair, so the question is skipped.
+pub fn fallback_mcq(q: &Question) -> Option<Question> {
+    let mcq = |choices: Vec<String>, answer: usize| Question {
+        kind: QuestionKind::Mcq,
+        choices,
+        answer: answer.to_string(),
+        tolerance: 0.0,
+        ..q.clone()
+    };
+    match q.kind {
+        QuestionKind::Mcq => Some(q.clone()),
+        QuestionKind::TrueFalse => {
+            let choices = if q.choices.len() == 2 { q.choices.clone() } else { vec!["True".into(), "False".into()] };
+            let answer: usize = q.answer.trim().parse().ok().filter(|a| *a < 2)?;
+            Some(mcq(choices, answer))
+        }
+        QuestionKind::MultiSelect => {
+            let answer: usize = q.answer.trim().parse().ok().filter(|a| *a < q.choices.len())?;
+            (q.choices.len() >= 2).then(|| mcq(q.choices.clone(), answer))
+        }
+        QuestionKind::Numeric => {
+            let x = parse_number(&q.answer)?;
+            let right = q.answer.trim().to_owned();
+            let close = |v: f64| (v - x).abs() <= (q.tolerance.max(0.0) + 1e-9) * x.abs().max(1e-9);
+            let mut wrong: Vec<String> = Vec::new();
+            for v in [-x, 1.0 / x, 2.0 * x, x / 2.0, x + 1.0, x - 1.0, 10.0 * x, x + 2.0] {
+                let text = number_text(v);
+                if v.is_finite() && !close(v) && text != right && !wrong.contains(&text) {
+                    wrong.push(text);
+                }
+                if wrong.len() == 3 {
+                    break;
+                }
+            }
+            let at = (crate::fsrs::seed(&q.id) % 4) as usize;
+            wrong.insert(at, right);
+            Some(mcq(wrong, at))
+        }
+        QuestionKind::Short | QuestionKind::Cloze | QuestionKind::Explain | QuestionKind::Problem => None,
+    }
+}
+
+/// A distractor number as a learner would write it: whole numbers plain, others to 4 decimals, trailing zeros off.
+fn number_text(v: f64) -> String {
+    if (v - v.round()).abs() < 1e-9 {
+        return format!("{}", v.round() as i64);
+    }
+    let s = format!("{v:.4}");
+    s.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+/// Puts rewritten questions in place of the ones with their ids; None drops one (skipped: it doesn't count).
+/// Answered questions are never touched. Answers how many questions changed.
+pub fn swap_in(quiz: &mut Quiz, rewritten: Vec<(Id, Option<Question>)>) -> usize {
+    let answered: HashSet<String> = quiz.answers.iter().map(|a| a.question_id.clone()).collect();
+    let mut changed = 0;
+    for (id, new) in rewritten {
+        if answered.contains(&id) {
+            continue;
+        }
+        let Some(i) = quiz.questions.iter().position(|q| q.id == id) else { continue };
+        changed += 1;
+        match new {
+            Some(q) => quiz.questions[i] = Question { id, ..q },
+            None => {
+                quiz.questions.remove(i);
+            }
+        }
+    }
+    changed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -624,6 +775,7 @@ mod tests {
                     graded_by,
                     elapsed_ms: 1000,
                     note: String::new(),
+                    pass: None,
                 })
                 .collect(),
             score: None,
@@ -749,6 +901,163 @@ mod tests {
         let m = default_config(QuizKind::Mock, vec![], &course);
         assert_eq!((m.count, m.time_limit_min, m.feedback, m.kinds.len()), (30, Some(90), FeedbackTiming::End, 1));
     }
+
+    /// The real legacy quiz's shape: mcq, numeric, short and problem questions; the short one already answered.
+    fn legacy() -> Quiz {
+        let mut z = quiz(0, vec![]);
+        z.status = QuizStatus::InProgress;
+        let q = |id: &str, kind, choices: &[&str], answer: &str, tolerance| Question {
+            id: id.into(),
+            prompt: format!("Prompt {id}"),
+            objective: format!("Objective {id}"),
+            explanation: format!("Why {id}"),
+            unit_id: format!("unit-{id}"),
+            ..question(kind, choices, answer, tolerance)
+        };
+        z.questions = vec![
+            q("m", QuestionKind::Mcq, &["a", "b", "c", "d"], "2", 0.0),
+            q("n", QuestionKind::Numeric, &[], "0.8333", 0.01),
+            q("s", QuestionKind::Short, &[], "$-1$; the limit does not exist", 0.0),
+            q("p", QuestionKind::Problem, &[], "Multiply by the conjugate: the limit is 1/4.", 0.0),
+            q("s2", QuestionKind::Short, &[], "the chain rule", 0.0),
+        ];
+        z.answers = vec![Answer {
+            question_id: "s".into(),
+            response: "-1".into(),
+            confidence: None,
+            score: Some(1.0),
+            feedback: String::new(),
+            graded_by: GradedBy::Agent,
+            elapsed_ms: 1000,
+            note: String::new(),
+            pass: None,
+        }];
+        z
+    }
+
+    #[test]
+    fn only_unanswered_non_mcq_questions_of_unfinished_quizzes_are_rewritten() {
+        let z = legacy();
+        let ids: Vec<&str> = to_mcq(&z).iter().map(|q| q.id.as_str()).collect();
+        assert_eq!(ids, ["n", "p", "s2"], "the mcq and the answered short one stay");
+        for status in [QuizStatus::Ready, QuizStatus::Rewriting] {
+            assert_eq!(to_mcq(&Quiz { status, ..legacy() }).len(), 3, "{status:?}");
+        }
+        for status in [QuizStatus::Writing, QuizStatus::Grading, QuizStatus::Done, QuizStatus::Failed] {
+            assert!(to_mcq(&Quiz { status, ..legacy() }).is_empty(), "{status:?}: finished or not written");
+        }
+    }
+
+    #[test]
+    fn rewrite_request_lists_each_question_in_order() {
+        let z = legacy();
+        let targets = to_mcq(&z);
+        let m = rewrite_request(&targets);
+        assert!(m.contains("Rewrite these 3 quiz question(s) as multiple choice"));
+        assert!(m.contains("exactly 3 mcq question(s), in this order"));
+        assert!(m.contains("`submit_questions`"));
+        let at = |s: &str| m.find(s).unwrap_or_else(|| panic!("{s:?} missing from:\n{m}"));
+        for id in ["n", "p", "s2"] {
+            at(&format!("unitId: unit-{id}"));
+            at(&format!("Objective: Objective {id}"));
+            at(&format!("Prompt {id}"));
+            at(&format!("Why {id}"));
+        }
+        assert!(at("## Question 1 (unitId: unit-n, was Numeric") < at("## Question 2 (unitId: unit-p, was Problem"));
+        assert!(at("## Question 2") < at("## Question 3 (unitId: unit-s2, was Short"));
+        at("Model answer:\n0.8333\n");
+        at("Model answer:\nMultiply by the conjugate: the limit is 1/4.\n");
+        assert!(!m.contains("Prompt m") && !m.contains("Prompt s\n"), "mcq and answered ones aren't sent");
+    }
+
+    #[test]
+    fn written_questions_keep_their_place_ids_and_objectives() {
+        let z = legacy();
+        let targets: Vec<Question> = to_mcq(&z).into_iter().cloned().collect();
+        let written = vec![
+            Question { explanation: String::new(), ..question(QuestionKind::Mcq, &["5/6", "1", "6/5", "0"], "0", 0.5) },
+            Question {
+                unit_id: "elsewhere".into(),
+                objective: "renamed".into(),
+                explanation: "New why".into(),
+                ..question(QuestionKind::Mcq, &["1/4", "0", "1/2", "∞"], "0", 0.0)
+            },
+        ];
+        let adopted = adopt_rewrite(&targets, written);
+        assert_eq!(adopted.len(), 3);
+        let (id, n) = &adopted[0];
+        let n = n.as_ref().expect("numeric rewritten");
+        assert_eq!(
+            (id.as_str(), n.id.as_str(), n.unit_id.as_str(), n.objective.as_str()),
+            ("n", "n", "unit-n", "Objective n")
+        );
+        assert_eq!((n.explanation.as_str(), n.tolerance), ("Why n", 0.0), "no new why: the old one stays");
+        let p = adopted[1].1.as_ref().expect("problem rewritten");
+        assert_eq!(
+            (p.unit_id.as_str(), p.objective.as_str(), p.explanation.as_str()),
+            ("unit-p", "Objective p", "New why")
+        );
+        assert_eq!(adopted[2], ("s2".into(), None), "the writer sent too few: skipped");
+
+        let mut swapped = legacy();
+        let mut extra = adopted.clone();
+        extra.push(("s".into(), None));
+        assert_eq!(swap_in(&mut swapped, extra), 3, "the answered one is never touched");
+        let kinds: Vec<(&str, QuestionKind)> = swapped.questions.iter().map(|q| (q.id.as_str(), q.kind)).collect();
+        assert_eq!(
+            kinds,
+            [("m", QuestionKind::Mcq), ("n", QuestionKind::Mcq), ("s", QuestionKind::Short), ("p", QuestionKind::Mcq)],
+            "in place; the skipped one is gone"
+        );
+        assert_eq!(swapped.questions[1].choices, ["5/6", "1", "6/5", "0"]);
+        assert_eq!(swapped.questions[2], legacy().questions[2], "answered: untouched");
+        assert_eq!(swapped.answers, legacy().answers);
+        assert!(to_mcq(&swapped).is_empty());
+    }
+
+    #[test]
+    fn numeric_falls_back_to_slips_and_typed_ones_are_skipped() {
+        let z = legacy();
+        let n = fallback_mcq(&z.questions[1]).expect("a number answer makes choices");
+        assert_eq!(n.kind, QuestionKind::Mcq);
+        assert_eq!(n.choices.len(), 4);
+        let at: usize = n.answer.parse().expect("index");
+        assert_eq!(n.choices[at], "0.8333", "the stored answer is the right choice");
+        assert_eq!(auto_grade(&n, &n.answer), Some(1.0));
+        let mut wrong: Vec<&str> = n.choices.iter().filter(|c| *c != "0.8333").map(String::as_str).collect();
+        wrong.sort_unstable();
+        assert_eq!(wrong, ["-0.8333", "1.2", "1.6666"], "sign slip, inverted ratio, factor of 2");
+        assert_eq!((n.prompt.as_str(), n.explanation.as_str(), n.id.as_str()), ("Prompt n", "Why n", "n"));
+        for i in 0..n.choices.len() {
+            let right = i == at;
+            assert_eq!(auto_grade(&n, &i.to_string()), Some(if right { 1.0 } else { 0.0 }));
+        }
+
+        let zero = fallback_mcq(&question(QuestionKind::Numeric, &[], "0", 0.0)).expect("zero");
+        let mut zs = zero.choices.clone();
+        zs.sort_unstable();
+        zs.dedup();
+        assert_eq!(zs.len(), 4, "four distinct choices even for 0: {:?}", zero.choices);
+        assert!(fallback_mcq(&question(QuestionKind::Numeric, &[], "pi", 0.0)).is_none(), "not a plain number");
+
+        let tf = fallback_mcq(&question(QuestionKind::TrueFalse, &[], "1", 0.0)).expect("true/false");
+        assert_eq!(
+            (tf.kind, tf.choices.clone(), tf.answer.as_str()),
+            (QuestionKind::Mcq, vec!["True".to_owned(), "False".to_owned()], "1")
+        );
+        for kind in [QuestionKind::Short, QuestionKind::Problem, QuestionKind::Explain, QuestionKind::Cloze] {
+            assert!(fallback_mcq(&question(kind, &[], "x", 0.0)).is_none(), "{kind:?}: skipped without an agent");
+        }
+
+        // Without an agent: the numeric one converts, the typed ones are skipped, nothing is left to type.
+        let mut z = legacy();
+        let fallback: Vec<(Id, Option<Question>)> =
+            to_mcq(&z).into_iter().map(|q| (q.id.clone(), fallback_mcq(q))).collect();
+        swap_in(&mut z, fallback);
+        let ids: Vec<&str> = z.questions.iter().map(|q| q.id.as_str()).collect();
+        assert_eq!(ids, ["m", "n", "s"]);
+        assert!(to_mcq(&z).is_empty());
+    }
 }
 
 #[cfg(test)]
@@ -768,6 +1077,7 @@ mod reflect_tests {
             graded_by: GradedBy::Auto,
             elapsed_ms: 1,
             note: String::new(),
+            pass: None,
         }];
         let a = reflect(&mut answers, "q0", Some(8), "  mixed up the sign  ").unwrap();
         assert_eq!((a.confidence, a.sure, a.note.as_str()), (Some(Confidence::Sure), Some(8), "mixed up the sign"));

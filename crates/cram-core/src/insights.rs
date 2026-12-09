@@ -222,6 +222,7 @@ mod tests {
             graded_by: if score.is_some() { GradedBy::Auto } else { GradedBy::Pending },
             elapsed_ms: 1000,
             note: String::new(),
+            pass: None,
         }
     }
 

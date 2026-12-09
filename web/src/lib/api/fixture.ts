@@ -973,6 +973,8 @@ type Db = {
 	chats: Chat[];
 	messages: ChatMessage[];
 	quizzes: Quiz[];
+	/** The mcq the quiz writer makes of an older quiz's typed question, by question id (missing: skipped). */
+	legacyRewrites: Record<string, Question>;
 	logs: ReviewLog[];
 	overrides: Map<string, Map<string, number>>;
 	checkpoints: { unitId: string; score: number; passed: boolean; at: number }[];
@@ -1556,6 +1558,48 @@ function seed(): Db {
 		finishedAt: null,
 		error: ''
 	};
+	/** Written before every question was multiple choice: typed questions, two answered. Opening it rewrites the rest. */
+	const legacyQ = (id: string, kind: Question['kind'], prompt: string, answer: string, explanation: string, choices: string[] = []): Question => ({
+		id,
+		unitId: 'u_partials',
+		kind,
+		prompt,
+		choices,
+		answer,
+		tolerance: kind === 'numeric' ? 0.01 : 0,
+		explanation,
+		objective: 'Compute $f_x$, $f_y$ and second partials',
+		difficulty: 2
+	});
+	const legacy: Quiz = {
+		id: 'quiz_legacy',
+		courseId: course.id,
+		title: 'Checkpoint: Partial derivatives (older)',
+		config: { ...qCfg, unitIds: ['u_partials'], count: 5, kinds: ['mcq', 'numeric', 'short', 'problem'], feedback: 'immediate' },
+		status: 'inProgress',
+		questions: [
+			legacyQ('l1', 'numeric', 'For $f(x,y) = x^2y$, compute $f_x(1,2)$.', '4', '$f_x = 2xy$, so $f_x(1,2) = 4$.'),
+			legacyQ('l2', 'mcq', 'For $f(x,y) = x^2 + 3xy$, what is $f_y$?', '2', 'Treat $x$ as a constant: $f_y = 3x$.', ['$2x + 3y$', '$3y$', '$3x$', '$2x$']),
+			legacyQ('l3', 'short', 'Name the theorem that says $f_{xy} = f_{yx}$ when both are continuous.', 'Clairaut’s theorem', 'Clairaut’s theorem.'),
+			legacyQ('l4', 'problem', 'Find the tangent plane to $z = x^2 + y^2$ at $(1,2,5)$, showing the partials.', '$f_x = 2$, $f_y = 4$ there, so $z = 5 + 2(x-1) + 4(y-2)$, i.e. $z = 2x + 4y - 5$.', 'The plane is $z = f(a,b) + f_x(a,b)(x-a) + f_y(a,b)(y-b)$.'),
+			legacyQ('l5', 'numeric', 'For $f(x,y) = x^2 + 3xy$, compute $f_x(1,1)$.', '5', '$f_x = 2x + 3y = 5$ at $(1,1)$.')
+		],
+		answers: [
+			{ questionId: 'l1', response: '4', confidence: 'sure', score: 1, feedback: '', gradedBy: 'auto', elapsedMs: 40_000 },
+			{ questionId: 'l3', response: 'Clairaut', confidence: 'sure', score: 1, feedback: 'Right: Clairaut’s (or Schwarz’s) theorem.', gradedBy: 'agent', elapsedMs: 20_000 }
+		],
+		score: null,
+		passed: null,
+		createdAt: t - 2 * HOUR,
+		startedAt: t - 2 * HOUR + MIN,
+		finishedAt: null,
+		error: ''
+	};
+	/** What the quiz writer makes of the legacy quiz's typed questions. */
+	const legacyRewrites: Record<string, Question> = {
+		l4: legacyQ('l4', 'mcq', 'The tangent plane to $z = x^2 + y^2$ at $(1,2,5)$ is', '1', 'The plane is $z = f(a,b) + f_x(a,b)(x-a) + f_y(a,b)(y-b)$ with $f_x = 2$, $f_y = 4$; $z = 2x + 4y$ forgets the constant.', ['$z = 2x + 4y$', '$z = 2x + 4y - 5$', '$z = x + 2y + 5$', '$z = 4x + 2y - 3$']),
+		l5: legacyQ('l5', 'mcq', 'For $f(x,y) = x^2 + 3xy$, compute $f_x(1,1)$.', '3', '$f_x = 2x + 3y = 5$ at $(1,1)$; 2 forgets the $3xy$ term, 3 differentiates in $y$.', ['$2$', '$3$', '$8$', '$5$'])
+	};
 
 	const logs: ReviewLog[] = [];
 	for (let d = 29; d >= 0; d--) {
@@ -1610,7 +1654,8 @@ function seed(): Db {
 		cards: [...cards, ...ecenParts.cards, ...freshParts.cards, ...calcParts.cards],
 		chats: [builder, tutor, branch, lessonChat],
 		messages,
-		quizzes: [proveIt, ready, passed, done],
+		quizzes: [proveIt, ready, legacy, passed, done],
+		legacyRewrites,
 		logs,
 		overrides: new Map(),
 		checkpoints: [
@@ -3485,7 +3530,26 @@ export function createFixture(): Api {
 		},
 		async quiz(qid) {
 			await tick();
-			return clone(quiz(qid));
+			const q = quiz(qid);
+			// like the server: opening an unfinished quiz with unanswered typed questions turns them into mcq
+			const answered = new Set(q.answers.map((a) => a.questionId));
+			const typed = q.questions.filter((x) => x.kind !== 'mcq' && !answered.has(x.id));
+			if (typed.length && (q.status === 'ready' || q.status === 'inProgress')) {
+				const back = q.startedAt === null ? 'ready' : 'inProgress';
+				q.status = 'rewriting';
+				void wait(1600).then(() => {
+					for (const x of typed) {
+						const i = q.questions.findIndex((y) => y.id === x.id);
+						const mcq = db.legacyRewrites[x.id];
+						if (i < 0) continue;
+						if (mcq) q.questions[i] = clone(mcq);
+						else q.questions.splice(i, 1);
+					}
+					q.status = back;
+					emit({ type: 'quizChanged', courseId: q.courseId, quizId: q.id });
+				});
+			}
+			return clone(q);
 		},
 		async startQuiz(qid) {
 			await tick();
@@ -3499,15 +3563,19 @@ export function createFixture(): Api {
 			const q = quiz(qid);
 			const question = q.questions.find((x) => x.id === b.questionId);
 			if (!question) throw new Error('That question is not in this quiz.');
-			const score = autoGrade(question, b.response);
+			// like the server: "Not sure" / "I don't know" are wrong answers with nothing picked
+			const pass = b.pass ?? null;
+			const response = pass ? '' : b.response;
+			const score = pass ? 0 : autoGrade(question, response);
 			const a: Answer = {
 				questionId: b.questionId,
-				response: b.response,
+				response,
 				confidence: null,
 				score,
 				feedback: '',
 				gradedBy: score === null ? 'pending' : 'auto',
-				elapsedMs: b.elapsedMs
+				elapsedMs: b.elapsedMs,
+				pass
 			};
 			q.answers = [...q.answers.filter((x) => x.questionId !== b.questionId), a];
 			if (score === null)
