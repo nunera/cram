@@ -1017,6 +1017,7 @@ mod tests {
                     elapsed_ms: 1000,
                     note: String::new(),
                     pass: None,
+                    sure: None,
                 })
                 .collect(),
             score: None,
