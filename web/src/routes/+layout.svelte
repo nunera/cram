@@ -10,6 +10,7 @@
 	import Field from '#lib/dx/Field.svelte';
 	import Palette, { type PaletteItem } from '#lib/dx/Palette.svelte';
 	import Notice from '#lib/components/Notice.svelte';
+	import ReloadBar from '#lib/components/ReloadBar.svelte';
 	import Sheet from '#lib/dx/Sheet.svelte';
 	import NewCourse from '#lib/components/NewCourse.svelte';
 	import QuickCram from '#lib/components/QuickCram.svelte';
@@ -162,6 +163,7 @@
 	{#if theme.cat}<div class="rainbow" aria-hidden="true"></div>{/if}
 	{#if ui.palette}<Palette {items} onclose={() => (ui.palette = false)} />{/if}
 	<Notice />
+	<ReloadBar />
 	{#if ui.newCourse}
 		<Sheet title="New course" about="One question at a time." onclose={() => (ui.newCourse = false)} width={720}>
 			<NewCourse onclose={() => (ui.newCourse = false)} />

@@ -5,7 +5,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
-use std::time::Duration;
 
 use contract::*;
 use cram_core::{insights, plan};
@@ -16,7 +15,7 @@ use tokio::sync::Semaphore;
 
 use crate::agent::prompts::Prompt;
 use crate::agent::tools::args;
-use crate::agent::workers::Worker;
+use crate::agent::workers::{Patience, Worker};
 use crate::app::{AppRef, Snapshot, clock, now_ms};
 use crate::db::{self, SheetRow};
 use crate::error::{ApiErr, ApiResult};
@@ -25,7 +24,6 @@ use crate::priming::{self, content_hash};
 const TOOL: &str = "submit_sheet_sections";
 /// Units per writer.
 const BATCH: usize = 8;
-const WRITE_TIMEOUT: Duration = Duration::from_secs(6 * 60);
 /// Confident misses shown per section.
 const MISSES: usize = 3;
 /// After a failed write, opening the sheet doesn't start writers again for this long (Regenerate still does).
@@ -344,7 +342,7 @@ async fn write_batch(app: &AppRef, course_id: &str, unit_ids: &[Id]) -> Result<V
     }
     message.push_str(&format!("\nCall `{TOOL}` once with every section."));
     let mut worker = Worker::spawn(app, course_id, Prompt::SheetWriter, TOOL, None).await?;
-    let result = worker.run(&message, TOOL, WRITE_TIMEOUT, 1, |v| validate(v, &units)).await;
+    let result = worker.run(&message, TOOL, Patience::Unlimited, 1, |v| validate(v, &units)).await;
     worker.close();
     let now = now_ms();
     Ok(result?

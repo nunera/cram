@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { draw, drawLine, fit, load, type Model } from './figure.ts';
-import type { View } from './sample.ts';
+import { px, py, type View } from './sample.ts';
 
 const common = readFileSync(new URL('../../../../../crates/cram-server/prompts/common.md', import.meta.url), 'utf8');
 
@@ -22,7 +22,7 @@ const err = (src: string) => {
 
 test("every figure the agents' prompt shows draws", () => {
 	const blocks = [...common.matchAll(/^```figure\n([\s\S]*?)\n```$/gm)].map((b) => b[1]);
-	assert.equal(blocks.length, 4);
+	assert.equal(blocks.length, 6);
 	for (const src of blocks) {
 		const m = load(src);
 		const v = view(m);
@@ -38,7 +38,10 @@ test('bad specs say what and where, like the server', () => {
 		'item 3 `function`: `fn` = "sinx": unknown name `sinx` at column 1; did you mean sin(x)?'
 	);
 	assert.match(err('{"items": [{"type": "fucntion"}]}'), /^item 1 `fucntion`: unknown type `fucntion`/);
-	assert.equal(err('{"items": [{"type": "function", "f": "x"}]}'), 'item 1 `function`: unknown field `f`; `function` takes fn, domain, label, color, dashed');
+	assert.equal(
+		err('{"items": [{"type": "function", "f": "x"}]}'),
+		'item 1 `function`: unknown field `f`; `function` takes fn, domain, open, closed, label, color, dashed'
+	);
 	assert.equal(err('{"items": []}'), 'a figure needs at least one item in `items`');
 	assert.match(err('{"items": [}'), /^not valid JSON/);
 	assert.equal(err('[1]'), 'a figure is one JSON object, like {"items": [{"type": "function", "fn": "x^2"}]}');
@@ -62,4 +65,51 @@ test('a slider moves what uses it', () => {
 	const a = dot(1);
 	const b = dot(0.1);
 	assert.ok(a.k === 'dot' && b.k === 'dot' && b.x < a.x, 'the second point slides in as h shrinks');
+});
+
+test('piecewise ends, holes and asymptotes: dots on the curve, on top, hollow where open', () => {
+	const m = load(
+		'{"x": [-6, 8], "y": [-8, 8], "items": [' +
+			'{"type": "function", "fn": "-(x+3)", "domain": [-6, 3], "open": [3]},' +
+			'{"type": "function", "fn": "x-3", "domain": [3, 8], "closed": [3]},' +
+			'{"type": "function", "fn": "(x^2-4)/(x-2)", "open": [2]},' +
+			'{"type": "point", "at": [0, 0], "open": true},' +
+			'{"type": "vline", "x": 2, "dashed": true, "label": "$x = 2$"},' +
+			'{"type": "hline", "y": 1}]}'
+	);
+	const v = view(m);
+	const d = draw(m, v, []);
+	const dots = d.prims.flatMap((p) => (p.k === 'dot' ? [p] : []));
+	const at = (x: number, y: number) => dots.find((p) => Math.abs(p.x - px(v, x)) < 0.01 && Math.abs(p.y - py(v, y)) < 0.01);
+	assert.equal(at(3, -6)?.open, true, 'the left piece ends in a hole at (3, -6)');
+	assert.equal(at(3, 0)?.open, false, 'the right piece starts filled at (3, 0)');
+	assert.equal(at(2, 4)?.open, true, 'the hole sits at the limit 4');
+	assert.equal(at(0, 0)?.open, true);
+	assert.ok(d.prims.slice(-dots.length).every((p) => p.k === 'dot'), 'dots are drawn after every line');
+	const lines = d.prims.filter((p) => p.k === 'stroke' && p.width === 1.25);
+	const r = (n: number) => Math.round(n * 10) / 10;
+	assert.deepEqual(
+		lines.map((p) => p.k === 'stroke' && [p.d, p.color, p.dashed]),
+		[
+			[`M${r(px(v, 2))} 0L${r(px(v, 2))} ${r(v.h)}`, 'muted', true],
+			[`M0 ${r(py(v, 1))}L${v.w} ${r(py(v, 1))}`, 'muted', false]
+		]
+	);
+	assert.equal(d.labels[0]?.text, '$x = 2$');
+
+	assert.equal(err('{"items": [{"type": "function", "fn": "x", "domain": [0, 1], "open": [2]}]}'), 'item 1 `function`: `open[0]` x = 2 is outside the domain [0, 1]');
+	assert.equal(
+		err('{"items": [{"type": "function", "fn": "1/x", "domain": [0, 2], "open": [0]}]}'),
+		'item 1 `function`: `open[0]` x = 0: `fn` = "1/x" has no value there, and no limit to put a dot at'
+	);
+	assert.equal(err('{"items": [{"type": "vline", "y": 2}]}'), 'item 1 `vline`: unknown field `y`; `vline` takes x, label, color, dashed');
+});
+
+test('an asymptote breaks the curve and widens the window to its line', () => {
+	const m = load('{"items": [{"type": "function", "fn": "1/(x-2)"}, {"type": "vline", "x": 7, "dashed": true}]}');
+	const f = fit(m);
+	assert.deepEqual([f.x0, f.x1], [-5, 8]);
+	const v = view(m);
+	const stroke = draw(m, v, []).prims.find((p) => p.k === 'stroke');
+	assert.ok(stroke?.k === 'stroke' && stroke.d.split('M').length - 1 === 2, 'two branches, no line down the pole');
 });

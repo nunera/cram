@@ -114,7 +114,7 @@ fn bad_specs_say_what_and_where() {
     assert!(err(r#"{"items": [{"type": "fucntion", "fn": "x"}]}"#).starts_with("item 1 `fucntion`: unknown type `fucntion`; types are function,"));
     assert_eq!(
         err(r#"{"items": [{"type": "function", "f": "x"}]}"#),
-        "item 1 `function`: unknown field `f`; `function` takes fn, domain, label, color, dashed"
+        "item 1 `function`: unknown field `f`; `function` takes fn, domain, open, closed, label, color, dashed"
     );
     assert!(err(r#"{"items": [{"type": "vector"}]}"#).contains("missing field `to`"));
     assert!(err(r#"{"items": [{"type": "point", "at": [0, 0], "color": "red"}]}"#).contains("unknown variant `red`"));
@@ -176,6 +176,35 @@ fn finds_figures_in_markdown_and_tool_arguments() {
         "`workedExample[1].step`, figure 1: item 1 `function`: `fn` = \"2xx\": unknown name `xx` at column 2; did you mean x*x?"
     );
     check_args(&json!({ "prompt": "No figure here, just the word figure." })).unwrap();
+}
+
+#[test]
+fn piecewise_ends_holes_and_asymptotes() {
+    check(
+        r#"{"x": [-6, 8], "y": [-8, 8], "items": [
+          {"type": "function", "fn": "-(x+3)", "domain": [-6, 3], "open": [3]},
+          {"type": "function", "fn": "x-3", "domain": [3, 8], "closed": [3]},
+          {"type": "function", "fn": "(x^2-4)/(x-2)", "open": [2], "closed": ["1 + 1"]},
+          {"type": "point", "at": [3, -6], "open": true},
+          {"type": "vline", "x": 2, "dashed": true, "label": "$x = 2$"},
+          {"type": "hline", "y": "0.5", "dashed": true}
+        ]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        err(r#"{"items": [{"type": "function", "fn": "x", "domain": [0, 1], "open": [2]}]}"#),
+        "item 1 `function`: `open[0]` x = 2 is outside the domain [0, 1]"
+    );
+    assert_eq!(
+        err(r#"{"items": [{"type": "function", "fn": "1/x", "closed": [0]}]}"#),
+        "item 1 `function`: `closed[0]` x = 0: `fn` = \"1/x\" has no value there, and no limit to put a dot at"
+    );
+    assert_eq!(
+        err(r#"{"items": [{"type": "function", "fn": "1/x", "domain": [0, 2], "open": [0]}]}"#),
+        "item 1 `function`: `open[0]` x = 0: `fn` = \"1/x\" has no value there, and no limit to put a dot at"
+    );
+    assert_eq!(err(r#"{"items": [{"type": "vline", "y": 2}]}"#), "item 1 `vline`: unknown field `y`; `vline` takes x, label, color, dashed");
+    assert!(err(r#"{"items": [{"type": "point", "at": [0, 0], "open": 1}]}"#).contains("invalid type"));
 }
 
 #[test]

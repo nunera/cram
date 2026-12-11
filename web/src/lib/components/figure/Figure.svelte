@@ -185,7 +185,13 @@
 </script>
 
 {#if loaded.error || !m}
-	<p class="fig-error dx-mono" role="note">This figure couldn't be drawn: {loaded.error}</p>
+	<div class="fig-error dx-mono" role="note">
+		<p>This figure couldn't be drawn: {loaded.error}</p>
+		<details>
+			<summary>Source</summary>
+			<pre>{src}</pre>
+		</details>
+	</div>
 {:else}
 	<div class="fig">
 		{#if m.title}<p class="title">{@html tex(m.title)}</p>{/if}
@@ -486,5 +492,20 @@
 		color: var(--dx-ink-3);
 		border: 1px dashed var(--dx-line-2);
 		overflow-wrap: anywhere;
+	}
+	.fig-error p {
+		margin: 0;
+	}
+	.fig-error summary {
+		margin-block-start: 4px;
+		cursor: pointer;
+		inline-size: fit-content;
+	}
+	.fig-error pre {
+		margin: 6px 0 0;
+		max-block-size: 12em;
+		overflow: auto;
+		white-space: pre-wrap;
+		color: var(--dx-ink-2);
 	}
 </style>

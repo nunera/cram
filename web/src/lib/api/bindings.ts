@@ -125,6 +125,15 @@ export type BranchChat = {
 	message: string,
 };
 
+/**
+ *  The running server's web build (`GET /version`). An open tab compares it with the one it loaded with; a different
+ *  one means CRAM was rebuilt under it, and the tab offers a reload.
+ */
+export type BuildInfo = {
+	/**  A hash over every file of the embedded web build. */
+	build: string,
+};
+
 export type BuildRequest = {
 	/**  Extra steer for the map builder ("only chapters 10–16 are on the final"). */
 	instructions?: string,
@@ -478,7 +487,9 @@ export type Event =
 /**  A message was added or finished (replaces any streamed text for that id). */
 { type: "chatMessage"; message: ChatMessage } | { type: "chatStatus"; chatId: string; status: ChatStatus; error: string } | { type: "chatCreated"; chat: Chat } | 
 /**  Units, prereqs, sources or chat attachments changed: refetch the graph. */
-{ type: "graphChanged"; courseId: string } | { type: "cardsChanged"; courseId: string; unitId: string | null } | { type: "quizChanged"; courseId: string; quizId: string } | { type: "planChanged"; courseId: string } | { type: "courseChanged"; courseId: string } | 
+{ type: "graphChanged"; courseId: string } | { type: "cardsChanged"; courseId: string; unitId: string | null } | { type: "quizChanged"; courseId: string; quizId: string } | 
+/**  The agent writing a quiz did something: one more line for its progress log. */
+{ type: "quizProgress"; courseId: string; quizId: string; line: ProgressLine } | { type: "planChanged"; courseId: string } | { type: "courseChanged"; courseId: string } | 
 /**  A priming session changed (questions ready, answer recorded, finished). */
 { type: "primingChanged"; courseId: string; sessionId: string } | 
 /**  A cram session changed (started, block done, re-planned, stopped). */
@@ -580,10 +591,20 @@ export type FigureMark = {
 };
 
 export type FigureShape = 
-/**  y = fn(x), over `domain` (default: the whole window). */
-{ type: "function"; fn: string; domain?: [FigureExpr, FigureExpr] | null } | 
+/**
+ *  y = fn(x), over `domain` (default: the whole window), with a hollow dot on the curve at each x in `open` and a
+ *  filled one at each x in `closed`: a piecewise function's ends, a hole. Where fn is undefined at that x (a hole
+ *  like (x^2-4)/(x-2) at 2) the dot sits at its limit.
+ */
+{ type: "function"; fn: string; domain?: [FigureExpr, FigureExpr] | null; open?: FigureExpr[] | null; closed?: FigureExpr[] | null } | 
 /**  (x(t), y(t)) for t in `t`. */
-{ type: "parametric"; x: string; y: string; t: [FigureExpr, FigureExpr] } | { type: "point"; at: [FigureExpr, FigureExpr] } | 
+{ type: "parametric"; x: string; y: string; t: [FigureExpr, FigureExpr] } | 
+/**  A filled dot, or a hollow one when `open`. */
+{ type: "point"; at: [FigureExpr, FigureExpr]; open?: boolean | null } | 
+/**  The vertical line x = `x` (an asymptote, a bound), across the window. */
+{ type: "vline"; x: FigureExpr } | 
+/**  The horizontal line y = `y`, across the window. */
+{ type: "hline"; y: FigureExpr } | 
 /**  An arrow from `from` (default the origin) to `to`. */
 { type: "vector"; to: [FigureExpr, FigureExpr]; from?: [FigureExpr, FigureExpr] | null } | { type: "segment"; from: [FigureExpr, FigureExpr]; to: [FigureExpr, FigureExpr] } | 
 /**  The infinite line through two points. */
@@ -1269,6 +1290,27 @@ export type ProfileCourse = {
 export type ProfileOffer = {
 	/**  Put the name, school, major and photo made on this computer on the online profile. */
 	upload?: boolean,
+};
+
+export type ProgressKind = 
+/**  A paragraph of the agent's thinking (or of its words). */
+"thought" | 
+/**  A tool it used ("Reading Stewart §2.3 p. 95"). */
+"step" | 
+/**  How far through the questions it is ("Writing question 4 of 12"). A count right after a count replaces it. */
+"count" | 
+/**  What CRAM did with its work ("Question 3 went back to be fixed: …"). */
+"note";
+
+/**
+ *  One line of what the agent writing a quiz is doing, shown while it writes and after it fails. The server keeps a
+ *  quiz's last 50 in memory (`GET /quizzes/:id/progress`) and streams each new one (`QuizProgress`).
+ */
+export type ProgressLine = {
+	kind: ProgressKind,
+	/**  One human line. */
+	text: string,
+	at: number,
 };
 
 /**  Success of a publish: the link to send. */

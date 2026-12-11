@@ -164,6 +164,6 @@ mod tests {
         {
             cram_core::figure::check_markdown(prompt).unwrap();
         }
-        assert_eq!(cram_core::figure::blocks(COMMON).len(), 4);
+        assert_eq!(cram_core::figure::blocks(COMMON).len(), 6);
     }
 }

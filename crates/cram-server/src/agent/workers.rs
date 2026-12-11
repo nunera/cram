@@ -4,14 +4,16 @@
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use contract::*;
 use cram_core::{fsrs, insights, quiz};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 
+use super::progress::Narrator;
 use super::prompts::{self, Prompt};
 use super::rpc::{Frame, Omp, Spawn, classify};
 use super::tools::{args, definitions};
@@ -20,10 +22,28 @@ use crate::db::{self, enc};
 use crate::error::{ApiErr, ApiResult};
 use futures_util::future::BoxFuture;
 
-const WRITE_TIMEOUT: Duration = Duration::from_secs(6 * 60);
 const GRADE_TIMEOUT: Duration = Duration::from_secs(90);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
+/// Why a stopped writer ended.
+pub const STOPPED: &str = "stopped";
+
+/// How long a worker may take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Patience {
+    /// A short job someone is waiting on (grading, checking, hearing): given up after this long.
+    Within(Duration),
+    /// A writer: as long as it needs. A quiet agent is thinking (at Max effort it can be silent a long time), not
+    /// stuck; only its process exiting, the model reporting an error, or a stop ends it early.
+    Unlimited,
+}
+
+/// "90 seconds", "5 minutes", "1 minute".
+fn span(d: Duration) -> String {
+    let s = d.as_secs();
+    let (n, unit) = if s >= 120 || (s >= 60 && s.is_multiple_of(60)) { (s / 60, "minute") } else { (s, "second") };
+    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
+}
 
 /// A worker process and its frames.
 pub struct Worker {
@@ -34,6 +54,22 @@ pub struct Worker {
     used: bool,
     /// Prompts whose turn has not ended (`prompt_result` pending).
     open: u32,
+    /// The `--thinking` level it runs at.
+    effort: Effort,
+    /// Tells someone what it is doing (the quiz page's progress log).
+    narrator: Option<Narrator>,
+    /// Cancelled when the learner stops it: the process is killed and the run ends with `STOPPED`.
+    stop: CancellationToken,
+}
+
+/// What waiting for the next frame came to.
+enum Wait {
+    Frame(Value),
+    /// The process exited.
+    Gone,
+    /// A `Within` deadline passed.
+    Late(Duration),
+    Stopped,
 }
 
 impl Worker {
@@ -55,7 +91,7 @@ impl Worker {
         let effort = effort.unwrap_or(snap.course.settings.effort);
         let course = snap.course;
         let types = course.settings.question_types;
-        Self::launch(app, course_id, &app.prompts_dir(course_id), system, tool, types, |file| {
+        Self::launch(app, course_id, &app.prompts_dir(course_id), system, tool, types, effort, |file| {
             app.agents.spawn_spec(app, &course, file, None, true, effort)
         })
         .await
@@ -64,12 +100,13 @@ impl Worker {
     /// The hearer: it works before any course exists, so it has no sources, no course model and no built-in tools.
     pub async fn spawn_hearer(app: &AppRef, system: String, tool: &str) -> Result<Worker, String> {
         let dir = app.data.join("prompts");
-        Self::launch(app, "", &dir, system, tool, QuestionTypes::default(), |file| app.agents.hearer_spec(app, file))
-            .await
+        let spec = |file: &Path| app.agents.hearer_spec(app, file);
+        Self::launch(app, "", &dir, system, tool, QuestionTypes::default(), Effort::Low, spec).await
     }
 
     /// Writes the system prompt to `dir`, starts omp with `spec`'s command line, gives it `tool`, and removes the
     /// prompt file again once omp has read it.
+    #[allow(clippy::too_many_arguments)]
     async fn launch(
         app: &AppRef,
         course_id: &str,
@@ -77,6 +114,7 @@ impl Worker {
         system: String,
         tool: &str,
         types: QuestionTypes,
+        effort: Effort,
         spec: impl FnOnce(&Path) -> Result<Spawn, String>,
     ) -> Result<Worker, String> {
         let file = dir.join(format!("{}-{}.md", tool, new_id()));
@@ -90,7 +128,44 @@ impl Worker {
         let (omp, rx) = spawned?;
         app.agents.track(&omp);
         omp.request("set_host_tools", definitions(&[tool], types), COMMAND_TIMEOUT).await?;
-        Ok(Worker { course_id: course_id.to_owned(), omp, rx, used: false, open: 0 })
+        Ok(Worker {
+            course_id: course_id.to_owned(),
+            omp,
+            rx,
+            used: false,
+            open: 0,
+            effort,
+            narrator: None,
+            stop: CancellationToken::new(),
+        })
+    }
+
+    /// The `--thinking` level it runs at.
+    pub fn effort(&self) -> Effort {
+        self.effort
+    }
+
+    /// From now on, what the agent does is told to `narrator`.
+    pub fn narrate(&mut self, narrator: Narrator) {
+        self.narrator = Some(narrator);
+    }
+
+    /// Cancelling `stop` kills the agent and ends the run with `STOPPED`.
+    pub fn stop_on(&mut self, stop: CancellationToken) {
+        self.stop = stop;
+    }
+
+    fn note(&mut self, text: &str) {
+        if let Some(n) = self.narrator.as_mut() {
+            n.note(text);
+        }
+    }
+
+    /// The narrator's count goes on from `from` for a batch of `size`; see `Narrator::batch`.
+    pub fn batch(&mut self, from: usize, size: usize) {
+        if let Some(n) = self.narrator.as_mut() {
+            n.batch(from, size);
+        }
     }
 
     pub fn close(&self) {
@@ -99,12 +174,13 @@ impl Worker {
 
     /// Prompts and waits for the agent to call `tool` with arguments `accept` takes. A rejected call is answered
     /// with the error (the agent can fix it in the same turn) up to `retries` times; a turn that ends without the
-    /// call gets one reminder.
+    /// call gets one reminder. Besides that it ends early only when the agent's process exits, the model reports an
+    /// error, it is stopped, or (for a short job) its deadline passes; see `Patience`.
     pub async fn run<T>(
         &mut self,
         message: &str,
         tool: &str,
-        timeout: Duration,
+        patience: Patience,
         retries: u8,
         mut accept: impl FnMut(Value) -> Result<T, String>,
     ) -> Result<T, String> {
@@ -113,24 +189,63 @@ impl Worker {
             self.omp.request("new_session", json!({}), COMMAND_TIMEOUT).await?;
         }
         self.used = true;
-        let deadline = Instant::now() + timeout;
+        let deadline = match patience {
+            Patience::Within(limit) => Some((tokio::time::Instant::now() + limit, limit)),
+            Patience::Unlimited => None,
+        };
         self.prompt(message).await?;
         let mut rejected = 0u8;
         let mut reminded = false;
         loop {
-            let frame = match tokio::time::timeout_at(deadline.into(), self.rx.recv()).await {
-                Err(_) => return Err(format!("the agent took longer than {} seconds", timeout.as_secs())),
-                Ok(None) => return Err(format!("the agent process stopped. {}", self.omp.stderr_tail())),
-                Ok(Some(v)) => classify(&v),
+            let wait = {
+                let rx = &mut self.rx;
+                let next = async move {
+                    let got = match deadline {
+                        Some((at, limit)) => tokio::time::timeout_at(at, rx.recv()).await.map_err(|_| limit),
+                        None => Ok(rx.recv().await),
+                    };
+                    match got {
+                        Ok(Some(v)) => Wait::Frame(v),
+                        Ok(None) => Wait::Gone,
+                        Err(limit) => Wait::Late(limit),
+                    }
+                };
+                tokio::select! {
+                    biased;
+                    () = self.stop.cancelled() => Wait::Stopped,
+                    w = next => w,
+                }
+            };
+            let frame = match wait {
+                Wait::Frame(v) => {
+                    if let Some(n) = self.narrator.as_mut() {
+                        n.frame(&v);
+                    }
+                    classify(&v)
+                }
+                Wait::Gone => {
+                    // let the stderr reader finish so the message says why
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    let tail = self.omp.stderr_tail();
+                    let why = if tail.is_empty() { String::new() } else { format!(": {tail}") };
+                    return Err(format!("the agent's process exited before it finished{why}"));
+                }
+                Wait::Late(limit) => return Err(format!("the agent took longer than {}", span(limit))),
+                Wait::Stopped => {
+                    self.omp.kill().await;
+                    return Err(STOPPED.to_owned());
+                }
             };
             match frame {
                 Frame::ToolCall { id, tool: name, arguments } if name == tool => match checked(arguments, &mut accept) {
                     Ok(t) => {
                         self.omp.tool_result(&id, "Received. You are done; stop now.", false);
+                        self.note("Delivered, and every one checks out");
                         return Ok(t);
                     }
                     Err(e) if rejected < retries => {
                         rejected += 1;
+                        self.note(&format!("Sent back to be fixed: {e}"));
                         self.omp.tool_result(
                             &id,
                             &format!("{e} Fix this and call {tool} again with everything."),
@@ -138,6 +253,7 @@ impl Worker {
                         );
                     }
                     Err(e) => {
+                        self.note(&format!("Still wrong after a fix: {e}"));
                         self.omp.tool_result(&id, &e, true);
                         return Err(e);
                     }
@@ -154,6 +270,7 @@ impl Worker {
                         return Err(format!("the agent stopped without calling {tool}"));
                     }
                     reminded = true;
+                    self.note("It stopped without handing anything in; asked it to now");
                     self.prompt(&format!("You must deliver your result by calling the `{tool}` tool now.")).await?;
                 }
                 _ => {}
@@ -301,12 +418,23 @@ async fn create(app: &AppRef, course_id: String, mut config: QuizConfig, prove_i
     app.emit(Event::QuizChanged { course_id: course_id.clone(), quiz_id: quiz.id.clone() });
     let app2 = Arc::clone(app);
     let quiz_id = quiz.id.clone();
+    let stop = CancellationToken::new();
+    app.agents.begin_writing(&quiz_id, stop.clone());
     tokio::spawn(async move {
-        let result = write_questions(&app2, &course_id, &quiz_id).await;
+        let result = write_questions(&app2, &course_id, &quiz_id, stop).await;
+        app2.agents.end_writing(&quiz_id);
+        if result.is_ok() {
+            // Ready: the log has served its purpose. A failed quiz keeps it to show what happened.
+            app2.agents.progress_clear(&quiz_id);
+        }
         let outcome = app2
             .db
             .call(move |c| {
                 let mut q = db::quiz(c, &quiz_id)?;
+                // Stopped meanwhile: `stop_writing` has already said so.
+                if q.status != QuizStatus::Writing {
+                    return Ok(None);
+                }
                 match result {
                     Ok(questions) => {
                         q.questions = questions;
@@ -316,23 +444,56 @@ async fn create(app: &AppRef, course_id: String, mut config: QuizConfig, prove_i
                         // Batches already written are not a quiz of their own.
                         q.questions = Vec::new();
                         q.status = QuizStatus::Failed;
-                        q.error = format!("The questions could not be written: {e}.");
+                        q.error = if e == STOPPED {
+                            STOPPED_ERROR.to_owned()
+                        } else {
+                            format!("The questions could not be written: {e}.")
+                        };
                     }
                 }
                 db::update_quiz(c, &q)?;
-                Ok(q)
+                Ok(Some(q))
             })
             .await;
         match outcome {
-            Ok(q) => app2.emit(Event::QuizChanged { course_id: q.course_id, quiz_id: q.id }),
+            Ok(Some(q)) => app2.emit(Event::QuizChanged { course_id: q.course_id, quiz_id: q.id }),
+            Ok(None) => {}
             Err(e) => tracing::warn!("quiz writing (quiz deleted meanwhile?): {e}"),
         }
     });
     Ok(quiz)
 }
 
-/// A quiz above this many questions is written in batches: one `submit_questions` call that large can time out or
-/// be cut off.
+/// A stopped quiz's error.
+const STOPPED_ERROR: &str = "You stopped the writer before it finished.";
+
+/// Stops a quiz's writer (`POST /quizzes/:id/stop`): its agent is killed and the quiz fails as stopped, keeping its
+/// progress log; Try again writes a new one. A quiz still marked Writing with no writer (the server restarted under
+/// it) fails the same way. A quiz no longer being written comes back as it is.
+pub async fn stop_writing(app: &AppRef, quiz_id: String) -> ApiResult<Quiz> {
+    app.agents.stop_writing(&quiz_id);
+    let (quiz, changed) = app
+        .db
+        .call(move |c| {
+            let mut q = db::quiz(c, &quiz_id)?;
+            if q.status != QuizStatus::Writing {
+                return Ok((q, false));
+            }
+            // Batches already written are not a quiz of their own.
+            q.questions = Vec::new();
+            q.status = QuizStatus::Failed;
+            q.error = STOPPED_ERROR.to_owned();
+            db::update_quiz(c, &q)?;
+            Ok((q, true))
+        })
+        .await?;
+    if changed {
+        app.emit(Event::QuizChanged { course_id: quiz.course_id.clone(), quiz_id: quiz.id.clone() });
+    }
+    Ok(quiz)
+}
+
+/// A quiz above this many questions is written in batches: one `submit_questions` call that large can be cut off.
 const ONE_CALL_MAX: usize = 20;
 /// The most questions in one batch.
 const BATCH: usize = 15;
@@ -371,7 +532,12 @@ fn prompt_key(prompt: &str) -> String {
     prompt.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
-async fn write_questions(app: &AppRef, course_id: &str, quiz_id: &str) -> Result<Vec<Question>, String> {
+async fn write_questions(
+    app: &AppRef,
+    course_id: &str,
+    quiz_id: &str,
+    stop: CancellationToken,
+) -> Result<Vec<Question>, String> {
     let (cid, qid) = (course_id.to_owned(), quiz_id.to_owned());
     let (snap, sources, logs, quiz) = app
         .db
@@ -416,13 +582,34 @@ async fn write_questions(app: &AppRef, course_id: &str, quiz_id: &str) -> Result
     let allowed: HashSet<QuestionKind> = quiz.config.kinds.iter().copied().collect();
     let plan = batches(&allocation);
     let parts = plan.len();
-    let mut worker = Worker::spawn(app, course_id, Prompt::QuizWriter, "submit_questions", quiz.config.effort).await?;
+    let tell = {
+        let (app, cid, qid) = (Arc::clone(app), course_id.to_owned(), quiz_id.to_owned());
+        move |line: ProgressLine| {
+            app.agents.progress_push(&qid, line.clone());
+            app.emit(Event::QuizProgress { course_id: cid.clone(), quiz_id: qid.clone(), line });
+        }
+    };
+    let mut narrator = Narrator::new("submit_questions", "question", "\"unitId\"", total, tell);
+    narrator.note("Starting the question writer");
+    let spawned = tokio::select! {
+        w = Worker::spawn(app, course_id, Prompt::QuizWriter, "submit_questions", quiz.config.effort) => w,
+        () = stop.cancelled() => Err(STOPPED.to_owned()),
+    };
+    let mut worker = spawned?;
+    worker.stop_on(stop);
+    let in_parts = if parts == 1 { String::new() } else { format!(" in {parts} parts") };
+    narrator.note(&format!(
+        "Writing {total} questions{in_parts} at {} effort, taking as long as it needs",
+        effort_label(worker.effort())
+    ));
+    worker.narrate(narrator);
     let mut written: Vec<Question> = Vec::with_capacity(total);
     for (i, batch) in plan.iter().enumerate() {
         let size: usize = batch.iter().map(|(_, n)| usize::from(*n)).sum();
         let mut message = if parts == 1 {
             format!("Write a {} quiz of exactly {total} questions.\n", enc(&quiz.config.kind))
         } else {
+            worker.batch(written.len(), size);
             format!(
                 "Write part {} of {parts} of a {} quiz of {total} questions: exactly {size} questions now.\n",
                 i + 1,
@@ -458,7 +645,7 @@ async fn write_questions(app: &AppRef, course_id: &str, quiz_id: &str) -> Result
         let units: HashSet<String> = batch.iter().map(|(u, _)| u.clone()).collect();
         let earlier: HashSet<String> = written.iter().map(|q| prompt_key(&q.prompt)).collect();
         let questions = worker
-            .run(&message, "submit_questions", WRITE_TIMEOUT, 1, |v| {
+            .run(&message, "submit_questions", Patience::Unlimited, 1, |v| {
                 let questions = validate_questions(v, size, &allowed, &units)?;
                 let mut seen = earlier.clone();
                 if let Some(n) = questions.iter().position(|q| !seen.insert(prompt_key(&q.prompt))) {
@@ -471,22 +658,27 @@ async fn write_questions(app: &AppRef, course_id: &str, quiz_id: &str) -> Result
                 Ok(questions)
             })
             .await
-            .map_err(|e| if parts == 1 { e } else { format!("part {} of {parts}: {e}", i + 1) })?;
+            .map_err(|e| if parts == 1 || e == STOPPED { e } else { format!("part {} of {parts}: {e}", i + 1) })?;
         written.extend(questions);
         if i + 1 < parts {
-            // Progress: the quiz shows how many are written while it is still Writing.
+            // Progress: the quiz shows how many are written while it is still Writing (not once it is stopped).
             let (qid, so_far) = (quiz_id.to_owned(), written.clone());
             let cid = app
                 .db
                 .call(move |c| {
                     let mut q = db::quiz(c, &qid)?;
+                    if q.status != QuizStatus::Writing {
+                        return Ok(None);
+                    }
                     q.questions = so_far;
                     db::update_quiz(c, &q)?;
-                    Ok(q.course_id)
+                    Ok(Some(q.course_id))
                 })
                 .await
                 .map_err(|e| e.message)?;
-            app.emit(Event::QuizChanged { course_id: cid, quiz_id: quiz_id.to_owned() });
+            if let Some(cid) = cid {
+                app.emit(Event::QuizChanged { course_id: cid, quiz_id: quiz_id.to_owned() });
+            }
         }
     }
     worker.close();
@@ -494,6 +686,16 @@ async fn write_questions(app: &AppRef, course_id: &str, quiz_id: &str) -> Result
         shuffle(&mut written, fsrs::seed(quiz_id));
     }
     Ok(written)
+}
+
+fn effort_label(effort: Effort) -> &'static str {
+    match effort {
+        Effort::Low => "low",
+        Effort::Medium => "medium",
+        Effort::Normal => "normal",
+        Effort::ExtraHigh => "extra high",
+        Effort::Max => "max",
+    }
 }
 
 #[derive(Deserialize)]
@@ -680,7 +882,7 @@ fn agent_rewriter(
         let units: HashSet<String> = targets.iter().map(|t| t.unit_id.clone()).collect();
         let mut worker = Worker::spawn(&app, &course_id, Prompt::QuizWriter, "submit_questions", None).await?;
         let written = worker
-            .run(&message, "submit_questions", WRITE_TIMEOUT, 1, |v| {
+            .run(&message, "submit_questions", Patience::Unlimited, 1, |v| {
                 validate_questions(v, targets.len(), &allowed, &units)
             })
             .await;
@@ -942,7 +1144,7 @@ async fn grade_pending(app: &AppRef, quiz_id: &str) -> Vec<String> {
             "\nExpected answer:\n{}\n\nWhy:\n{}\n\nLearner's response:\n{}\n",
             question.answer, question.explanation, answer.response
         ));
-        match w.run(&message, "submit_grade", GRADE_TIMEOUT, 1, parse_grade).await {
+        match w.run(&message, "submit_grade", Patience::Within(GRADE_TIMEOUT), 1, parse_grade).await {
             Ok(grade) => {
                 let id = quiz_id.to_owned();
                 let qid = answer.question_id.clone();
@@ -1038,7 +1240,7 @@ pub async fn check(app: &AppRef, req: CheckRequest) -> ApiResult<CheckResult> {
         );
     }
     let Some(worker) = slot.as_mut() else { return Err(ApiErr::internal("grader missing")) };
-    match worker.run(&message, "submit_grade", CHECK_TIMEOUT, 1, parse_grade).await {
+    match worker.run(&message, "submit_grade", Patience::Within(CHECK_TIMEOUT), 1, parse_grade).await {
         Ok(g) => Ok(CheckResult {
             suggested: match g.verdict {
                 Verdict::Correct => Rating::Good,
@@ -1370,5 +1572,146 @@ mod tests {
         let input: AnswerInput =
             serde_json::from_value(json!({ "questionId": "x", "response": "1", "elapsedMs": 1 })).expect("old input");
         assert_eq!((input.pass, input.sure), (None, None));
+    }
+
+    #[test]
+    fn deadlines_read_in_seconds_or_minutes() {
+        assert_eq!(span(Duration::from_secs(90)), "90 seconds");
+        assert_eq!(span(Duration::from_secs(60)), "1 minute");
+        assert_eq!(span(Duration::from_secs(38 * 60)), "38 minutes");
+        assert_eq!(span(Duration::from_secs(1)), "1 second");
+    }
+
+    /// One thinking paragraph, as omp streams it.
+    const THINK: &str = r#"printf '%s\n' '{"type":"message_update","messageId":"m1","message":{"role":"assistant"},"assistantMessageEvent":{"type":"thinking_delta","delta":"Working on the next question.\n\n"}}'"#;
+    /// Handing in `submit_questions`.
+    const DELIVER: &str = r#"printf '%s\n' '{"type":"host_tool_call","id":"h1","toolCallId":"t1","toolName":"submit_questions","arguments":{"questions":[]}}'"#;
+
+    /// A stand-in omp: it answers every command, and after the prompt runs `then` (shell).
+    async fn fake_writer(app: &AppRef, then: &str) -> Worker {
+        let dir = app.data.join(format!("fake-{}", new_id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let script = format!(
+            r#"#!/bin/sh
+printf '%s\n' '{{"type":"ready"}}'
+while IFS= read -r line; do
+  id=$(printf '%s\n' "$line" | sed -n 's/.*"id":"\(c[0-9]*\)".*/\1/p')
+  [ -n "$id" ] && printf '%s\n' "{{\"type\":\"response\",\"id\":\"$id\",\"success\":true,\"data\":{{}}}}"
+  case "$line" in
+    *'"type":"prompt"'*)
+      {then}
+      ;;
+  esac
+done
+"#
+        );
+        let omp = dir.join("omp");
+        std::fs::write(&omp, script).expect("omp");
+        std::fs::set_permissions(&omp, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("chmod");
+        let spec = |_: &Path| Ok(Spawn { program: omp.clone(), args: Vec::new(), cwd: dir.clone() });
+        Worker::launch(app, "", &dir, "Write.".into(), "submit_questions", QuestionTypes::default(), Effort::Max, spec)
+            .await
+            .expect("the fake omp starts")
+    }
+
+    fn told(worker: &mut Worker) -> Arc<std::sync::Mutex<Vec<(ProgressKind, String)>>> {
+        let lines: Arc<std::sync::Mutex<Vec<(ProgressKind, String)>>> = Arc::default();
+        let sink = Arc::clone(&lines);
+        worker.narrate(Narrator::new("submit_questions", "question", "\"unitId\"", 0, move |l| {
+            sink.lock().expect("lines").push((l.kind, l.text));
+        }));
+        lines
+    }
+
+    #[tokio::test]
+    async fn a_slow_writer_is_waited_for_and_its_progress_told() {
+        let app = app();
+        let mut worker =
+            fake_writer(&app, &format!("for i in 1 2 3 4 5 6; do sleep 0.3; {THINK}; done; {DELIVER}")).await;
+        let lines = told(&mut worker);
+        let got = worker.run("Write them.", "submit_questions", Patience::Unlimited, 1, Ok::<Value, String>).await;
+        assert_eq!(got, Ok(json!({ "questions": [] })));
+        let thought = (ProgressKind::Thought, "Working on the next question.".to_owned());
+        let mut want = vec![thought; 6];
+        want.push((ProgressKind::Note, "Delivered, and every one checks out".to_owned()));
+        assert_eq!(*lines.lock().expect("lines"), want);
+    }
+
+    #[tokio::test]
+    async fn a_writer_silent_for_a_long_time_but_alive_is_not_a_failure() {
+        let app = app();
+        // thinking at Max can say nothing for minutes; 3 s of silence stands in for that
+        let mut worker = fake_writer(&app, &format!("{THINK}; sleep 3; {DELIVER}")).await;
+        let started = std::time::Instant::now();
+        let got = worker.run("Write them.", "submit_questions", Patience::Unlimited, 1, Ok::<Value, String>).await;
+        assert_eq!(got, Ok(json!({ "questions": [] })));
+        assert!(started.elapsed() >= Duration::from_secs(3), "it waited out the silence");
+    }
+
+    #[tokio::test]
+    async fn a_writer_whose_process_crashes_fails_saying_so() {
+        let app = app();
+        let crash = format!("{THINK}; printf 'provider connection reset\\n' >&2; exit 3");
+        let mut worker = fake_writer(&app, &crash).await;
+        let got = worker.run("Write them.", "submit_questions", Patience::Unlimited, 1, Ok::<Value, String>).await;
+        assert_eq!(
+            got,
+            Err("the agent's process exited before it finished: provider connection reset".to_owned()),
+            "what it last said on stderr says why"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stopped_writer_is_killed_and_ends_as_stopped() {
+        let app = app();
+        let mut worker = fake_writer(&app, &format!("{THINK}; exec sleep 600")).await;
+        let stop = CancellationToken::new();
+        worker.stop_on(stop.clone());
+        let stopper = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            stop.cancel();
+        });
+        let got = worker.run("Write them.", "submit_questions", Patience::Unlimited, 1, Ok::<Value, String>).await;
+        stopper.await.expect("stopper");
+        assert_eq!(got, Err(STOPPED.to_owned()));
+        let gone = tokio::time::timeout(Duration::from_secs(5), async {
+            while app.agents.running().load(std::sync::atomic::Ordering::SeqCst) > 0 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        });
+        assert!(gone.await.is_ok(), "the process is gone, not left thinking");
+    }
+
+    #[tokio::test]
+    async fn a_short_job_still_has_its_deadline() {
+        let app = app();
+        let mut worker = fake_writer(&app, "exec sleep 600").await;
+        let got = worker
+            .run("Grade it.", "submit_questions", Patience::Within(Duration::from_secs(1)), 1, Ok::<Value, String>)
+            .await;
+        assert_eq!(got, Err("the agent took longer than 1 second".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn stopping_fails_a_quiz_still_being_written_and_leaves_a_written_one_alone() {
+        let app = app();
+        let writing = legacy(&app, typed_quiz(), &[], false).await;
+        let id = writing.id.clone();
+        app.db
+            .call(move |c| {
+                let mut q = db::quiz(c, &id)?;
+                q.status = QuizStatus::Writing;
+                db::update_quiz(c, &q)
+            })
+            .await
+            .expect("writing");
+        let stop = CancellationToken::new();
+        app.agents.begin_writing(&writing.id, stop.clone());
+        let stopped = stop_writing(&app, writing.id.clone()).await.expect("stop");
+        assert!(stop.is_cancelled(), "its writer was told to stop");
+        assert_eq!((stopped.status, stopped.error.as_str()), (QuizStatus::Failed, STOPPED_ERROR));
+        let ready = legacy(&app, typed_quiz(), &[], false).await;
+        let same = stop_writing(&app, ready.id.clone()).await.expect("stop a ready quiz");
+        assert_eq!((same.status, same.error.as_str()), (QuizStatus::Ready, ""));
     }
 }

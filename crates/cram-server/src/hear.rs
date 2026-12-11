@@ -14,7 +14,7 @@ use tokio::sync::Semaphore;
 
 use crate::agent::prompts;
 use crate::agent::tools::args;
-use crate::agent::workers::Worker;
+use crate::agent::workers::{Patience, Worker};
 use crate::app::{AppRef, clock};
 use crate::error::{ApiErr, ApiResult};
 use cram_core::Clock;
@@ -51,7 +51,7 @@ pub async fn hear(app: &AppRef, text: &str) -> ApiResult<Heard> {
     let message = format!(
         "What the learner said about their new course:\n\n\"\"\"\n{text}\n\"\"\"\n\nCall `{TOOL}` once with what they said."
     );
-    let heard = worker.run(&message, TOOL, TIMEOUT, 1, |v| validate(v, clk)).await;
+    let heard = worker.run(&message, TOOL, Patience::Within(TIMEOUT), 1, |v| validate(v, clk)).await;
     worker.close();
     heard.map_err(|e| ApiErr::unavailable(format!("omp couldn't pick things out just now: {e}")))
 }

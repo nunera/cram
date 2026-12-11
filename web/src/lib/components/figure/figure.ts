@@ -17,9 +17,11 @@ type Curve = (x: number, s: ArrayLike<number>) => number;
 type P = [Num, Num];
 
 export type Shape =
-	| { type: 'function'; f: Curve; domain: [Num, Num] | null }
+	| { type: 'function'; f: Curve; domain: [Num, Num] | null; dots: { x: Num; open: boolean }[] }
 	| { type: 'parametric'; x: Curve; y: Curve; t: [Num, Num] }
-	| { type: 'point'; at: P }
+	| { type: 'point'; at: P; open: boolean }
+	| { type: 'vline'; x: Num }
+	| { type: 'hline'; y: Num }
 	| { type: 'vector'; to: P; from: P | null }
 	| { type: 'segment'; from: P; to: P }
 	| { type: 'line'; through: [P, P] }
@@ -58,9 +60,11 @@ export type Model = {
 const SWEEP: FigureColor[] = ['a1', 'a3', 'a2', 'accent'];
 const COLORS: FigureColor[] = ['a1', 'a2', 'a3', 'accent', 'ink', 'muted'];
 const TYPES: Record<string, string[]> = {
-	function: ['fn', 'domain'],
+	function: ['fn', 'domain', 'open', 'closed'],
 	parametric: ['x', 'y', 't'],
-	point: ['at'],
+	point: ['at', 'open'],
+	vline: ['x'],
+	hline: ['y'],
 	vector: ['to', 'from'],
 	segment: ['from', 'to'],
 	line: ['through'],
@@ -84,6 +88,29 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 
 function known(o: Obj, fields: string[], what: string) {
 	for (const k of Object.keys(o)) if (!fields.includes(k)) fail(`unknown field \`${k}\`; ${what} takes ${fields.filter((f) => f !== 'type').join(', ')}`);
+}
+
+/**
+ * Where a dot at `x` sits on a curve: its value there, or, where it is undefined (a hole like (x^2-4)/(x-2) at 2, a
+ * domain end), its limit from inside [lo, hi]. `null` at a pole or a jump: no one place for the dot. The server's
+ * `dot_y` does the same.
+ */
+export function dotY(f: (x: number) => number, x: number, [lo, hi]: [number, number]): number | null {
+	const y = f(x);
+	if (Number.isFinite(y)) return y;
+	const near = (a: number, b: number) => Math.abs(a - b) <= 1e-3 * Math.max(Math.abs(a), 1);
+	const h = 1e-6 * Math.max(Math.abs(x), 1);
+	// a one-sided limit: two steps in, settled on one value
+	const side = (d: number) => {
+		if (!(x + 2 * d >= lo && x + 2 * d <= hi)) return null;
+		const a = f(x + d);
+		const b = f(x + 2 * d);
+		return Number.isFinite(a) && Number.isFinite(b) && near(a, b) ? a : null;
+	};
+	const l = side(-h);
+	const r = side(h);
+	if (l !== null && r !== null) return near(l, r) ? (l + r) / 2 : null;
+	return l ?? r;
 }
 
 /** Expressions over the sliders (and `x` or `t` for curves). */
@@ -182,21 +209,49 @@ function item(raw: unknown, scope: Scope, next: () => FigureColor): Item {
 	const fields = TYPES[type];
 	if (!fields) return fail(`unknown type \`${type}\`; types are ${Object.keys(TYPES).join(', ')}`);
 	known(raw, [...fields, ...COMMON], `\`${type}\``);
-	for (const f of fields) if (raw[f] === undefined && !['domain', 'from', 'under', 'between'].includes(f)) fail(`missing field \`${f}\``);
+	const optional = ['domain', 'open', 'closed', 'from', 'under', 'between'];
+	for (const f of fields) if (raw[f] === undefined && !optional.includes(f)) fail(`missing field \`${f}\``);
 	if (type === 'segment' && raw.from === undefined) fail('missing field `from`');
 	if (type === 'area' && raw.from === undefined) fail('missing field `from`');
 	if (type === 'angle' && raw.from === undefined) fail('missing field `from`');
 	let shape: Shape;
 	const c = raw;
 	switch (type) {
-		case 'function':
-			shape = { type, f: scope.curve('fn', c.fn, 'x'), domain: c.domain == null ? null : scope.range('domain', c.domain) };
+		case 'function': {
+			const f = scope.curve('fn', c.fn, 'x');
+			const domain = c.domain == null ? null : scope.range('domain', c.domain);
+			// a dot may sit off the window, but not off the curve's own domain
+			const bounds: [number, number] = domain ? [domain[0](scope.vals), domain[1](scope.vals)] : [-Infinity, Infinity];
+			const dots: { x: Num; open: boolean }[] = [];
+			for (const name of ['open', 'closed'] as const) {
+				const list = c[name];
+				if (list == null) continue;
+				if (!Array.isArray(list)) fail(`\`${name}\` must be a list of x values, like [3]`);
+				(list as unknown[]).forEach((raw, i) => {
+					const field = `${name}[${i}]`;
+					const x = scope.num(field, raw);
+					const xv = x(scope.vals);
+					if (!(xv >= bounds[0] && xv <= bounds[1])) fail(`\`${field}\` x = ${xv} is outside the domain [${bounds[0]}, ${bounds[1]}]`);
+					if (dotY((u) => f(u, scope.vals), xv, bounds) === null)
+						fail(`\`${field}\` x = ${xv}: \`fn\` = "${c.fn}" has no value there, and no limit to put a dot at`);
+					dots.push({ x, open: name === 'open' });
+				});
+			}
+			shape = { type, f, domain, dots };
 			break;
+		}
 		case 'parametric':
 			shape = { type, x: scope.curve('x', c.x, 't'), y: scope.curve('y', c.y, 't'), t: scope.range('t', c.t) };
 			break;
 		case 'point':
-			shape = { type, at: scope.point('at', c.at) };
+			if (c.open != null && typeof c.open !== 'boolean') fail('`open` is true or false');
+			shape = { type, at: scope.point('at', c.at), open: c.open === true };
+			break;
+		case 'vline':
+			shape = { type, x: scope.num('x', c.x) };
+			break;
+		case 'hline':
+			shape = { type, y: scope.num('y', c.y) };
 			break;
 		case 'vector':
 			shape = { type, to: scope.point('to', c.to), from: c.from == null ? null : scope.point('from', c.from) };
@@ -244,9 +299,19 @@ function item(raw: unknown, scope: Scope, next: () => FigureColor): Item {
 			shape = { type: 'angle', at: scope.point('at', c.at), from: scope.point('from', c.from), to: scope.point('to', c.to) };
 	}
 	const inkish = shape.type === 'point' || shape.type === 'text';
-	const fallback: FigureColor = inkish ? 'ink' : shape.type === 'angle' ? 'muted' : next();
+	const quiet = shape.type === 'angle' || shape.type === 'vline' || shape.type === 'hline';
+	const fallback: FigureColor = inkish ? 'ink' : quiet ? 'muted' : next();
 	const label = str(c.label, 'label');
-	const what = typeof c.fn === 'string' ? `${type} y = ${c.fn}` : typeof c.under === 'string' ? `area under y = ${c.under}` : type;
+	const what =
+		typeof c.fn === 'string'
+			? `${type} y = ${c.fn}`
+			: typeof c.under === 'string'
+				? `area under y = ${c.under}`
+				: type === 'vline'
+					? `line x = ${c.x}`
+					: type === 'hline'
+						? `line y = ${c.y}`
+						: type;
 	const alt = label ? `${what}, ${label.replace(/\$/g, '')}` : what;
 	return { shape, label, color: color(c.color, fallback), dashed: c.dashed === true, alt };
 }
@@ -344,6 +409,10 @@ function anchors(it: Item, s: ArrayLike<number>): [number, number][] {
 		case 'point':
 		case 'text':
 			return [p(sh.at)];
+		case 'vline':
+			return [[sh.x(s), NaN]];
+		case 'hline':
+			return [[NaN, sh.y(s)]];
 		case 'vector':
 			return [p(sh.to), sh.from ? p(sh.from) : [0, 0]];
 		case 'segment':
@@ -412,7 +481,11 @@ export function fit(m: Model): Frame {
 	}
 	const pts = m.items.flatMap((it) => anchors(it, s));
 	let [x0, x1] = m.x ? [m.x[0](s), m.x[1](s)] : span(pts.map((p) => p[0]), [-5, 5]);
-	if (!m.x && m.items.every((it) => it.shape.type === 'function' && !it.shape.domain)) [x0, x1] = [-5, 5];
+	// only whole curves and lines across: the usual window, widened to any line's place
+	if (!m.x && m.items.every((it) => (it.shape.type === 'function' && !it.shape.domain) || it.shape.type === 'vline' || it.shape.type === 'hline')) {
+		const xs = pts.map((p) => p[0]).filter(Number.isFinite);
+		[x0, x1] = [Math.min(-5, ...xs.map((x) => x - 1)), Math.max(5, ...xs.map((x) => x + 1))];
+	}
 	let y0: number;
 	let y1: number;
 	if (m.y) [y0, y1] = [m.y[0](s), m.y[1](s)];
@@ -565,6 +638,8 @@ export function draw(m: Model, v: View, s: ArrayLike<number>): Drawing {
 	/** a curve at the current sliders */
 	const at = (f: Curve) => (x: number) => f(x, s);
 	const fills: Prim[] = [];
+	/** dots go on top of every line, so a hollow one stays hollow */
+	const dots: Prim[] = [];
 	m.items.forEach((it, key) => {
 		const { shape: sh, color, dashed, label } = it;
 		const put = (cands: Cand[], text = label) => {
@@ -575,13 +650,20 @@ export function draw(m: Model, v: View, s: ArrayLike<number>): Drawing {
 			prims.push({ k: 'stroke', d: pathLine(l), color, dashed, width });
 			strokes.push(l);
 		};
-		const dot = (x: number, y: number) => {
-			prims.push({ k: 'dot', x, y, color, open: false });
+		const dot = (x: number, y: number, open = false) => {
+			dots.push({ k: 'dot', x, y, color, open });
 			strokes.push(dotStroke(x, y));
 		};
 		switch (sh.type) {
 			case 'function': {
-				const [a, b] = sh.domain ? [Math.max(v.x0, sh.domain[0](s)), Math.min(v.x1, sh.domain[1](s))] : [v.x0, v.x1];
+				const lo = sh.domain ? sh.domain[0](s) : -Infinity;
+				const hi = sh.domain ? sh.domain[1](s) : Infinity;
+				for (const d of sh.dots) {
+					const x = d.x(s);
+					const y = x >= lo && x <= hi ? dotY(at(sh.f), x, [lo, hi]) : null;
+					if (y !== null && ok(X(x), Y(y))) dot(X(x), Y(y), d.open);
+				}
+				const [a, b] = [Math.max(v.x0, lo), Math.min(v.x1, hi)];
 				if (!(a < b)) break;
 				const runs = sampleFunction(at(sh.f), a, b, v);
 				prims.push({ k: 'stroke', d: pathOf(runs), color, dashed, width: 1.75 });
@@ -599,8 +681,37 @@ export function draw(m: Model, v: View, s: ArrayLike<number>): Drawing {
 			case 'point': {
 				const [x, y] = P(sh.at);
 				if (!ok(x, y)) break;
-				dot(x, y);
+				dot(x, y, sh.open);
 				put(around(x, y, GAP + 2));
+				break;
+			}
+			case 'vline': {
+				const x = X(sh.x(s));
+				if (!ok(x)) break;
+				line([x, 0, x, v.h], 1.25);
+				// beside its top or bottom end, then beside it further in
+				const beside = (y: number, ay: -1 | 0 | 1): Cand[] => [
+					{ x: x + 4, y, ax: 1, ay },
+					{ x: x - 4, y, ax: -1, ay }
+				];
+				put([...beside(4, 1), ...beside(v.h - 4, -1), ...[0.25, 0.5, 0.75].flatMap((t) => beside(t * v.h, 0))]);
+				break;
+			}
+			case 'hline': {
+				const y = Y(sh.y(s));
+				if (!ok(y)) break;
+				line([0, y, v.w, y], 1.25);
+				// along the line from its right end, above it then below
+				put(
+					[1, 0.75, 0.5, 0.25, 0].flatMap((t): Cand[] => {
+						const x = 4 + t * (v.w - 8);
+						const ax = t >= 0.5 ? -1 : 1;
+						return [
+							{ x, y: y - 4, ax, ay: -1 },
+							{ x, y: y + 4, ax, ay: 1 }
+						];
+					})
+				);
 				break;
 			}
 			case 'vector': {
@@ -753,7 +864,7 @@ export function draw(m: Model, v: View, s: ArrayLike<number>): Drawing {
 			}
 		}
 	});
-	return { prims: [...fills, ...prims], labels, strokes };
+	return { prims: [...fills, ...prims, ...dots], labels, strokes };
 }
 
 /** A number line: intervals as bars along the axis, their ends and the points as open or closed dots. */

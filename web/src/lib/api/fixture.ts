@@ -68,6 +68,8 @@ import type {
 	ProfileCourse,
 	Prior,
 	PriorSource,
+	ProgressKind,
+	ProgressLine,
 	Question,
 	Quiz,
 	QuizConfig,
@@ -1539,6 +1541,34 @@ function seed(): Db {
 			5 * MIN
 		),
 		m(
+			'm_f4b',
+			'chat_figures',
+			'agent',
+			'$f(x) = -(x+3)$ for $x < 3$ and $f(x) = x - 3$ for $x \\ge 3$. The left piece heads to $-6$ but never reaches it (open), the right piece starts at $0$ (closed), so $f$ jumps at $x = 3$:\n\n' +
+				fig({
+					x: [-6, 8],
+					y: [-9, 6],
+					grid: true,
+					items: [
+						{ type: 'function', fn: '-(x+3)', domain: [-6, 3], open: [3], label: '$-(x+3)$ for $x < 3$' },
+						{ type: 'function', fn: 'x-3', domain: [3, 8], closed: [3], label: '$x - 3$ for $x \\ge 3$' },
+						{ type: 'vline', x: 3, dashed: true }
+					]
+				}) +
+				'\n\nAnd $y = \\frac{1}{x-2} + 1$ never touches its asymptotes; $\\frac{x^2 - 4}{x - 2}$ is the line $x + 2$ with a hole at $x = 2$:\n\n' +
+				fig({
+					x: [-3, 7],
+					y: [-5, 7],
+					items: [
+						{ type: 'function', fn: '1/(x-2) + 1', label: '$y = \\frac{1}{x-2} + 1$' },
+						{ type: 'vline', x: 2, dashed: true, label: '$x = 2$' },
+						{ type: 'hline', y: 1, dashed: true, label: '$y = 1$' },
+						{ type: 'function', fn: '(x^2-4)/(x-2)', domain: [-3, 3], open: [2], color: 'a3', label: '$\\frac{x^2-4}{x-2}$' }
+					]
+				}),
+			4.7 * MIN
+		),
+		m(
 			'm_f45',
 			'chat_figures',
 			'agent',
@@ -2067,6 +2097,28 @@ function seed(): Db {
 		finishedAt: null,
 		error: ''
 	};
+	// a mock exam the writer is working on, and one it gave up on (their progress logs are played in createFixture)
+	const mockCfg: QuizConfig = {
+		...qCfg,
+		kind: 'mock',
+		unitIds: [],
+		includePrereqs: false,
+		count: 30,
+		kinds: ['mcq', 'multiSelect', 'trueFalse'],
+		timeLimitMin: 90,
+		passMark: 0.7,
+		askConfidence: false,
+		effort: 'max'
+	};
+	const writing: Quiz = { ...proveIt, id: 'quiz_writing', title: 'Mock exam', config: mockCfg, status: 'writing', questions: [], createdAt: t - 3 * MIN - 12_000 };
+	const failed: Quiz = {
+		...writing,
+		id: 'quiz_failed',
+		config: { ...mockCfg, count: 40 },
+		status: 'failed',
+		createdAt: t - 2 * HOUR,
+		error: 'The questions could not be written: the agent’s process exited before it finished: provider connection reset.'
+	};
 
 	return {
 		agent: { available: true, version: '14.2.0', models: ['anthropic/claude-sonnet-5', 'openai/gpt-6', 'groq/llama-5-fast'], noThinking: ['groq/llama-5-fast'], running: 1, error: '' },
@@ -2077,7 +2129,7 @@ function seed(): Db {
 		cards: [...cards, ...ecenParts.cards, ...freshParts.cards, ...calcParts.cards, missCard],
 		chats: [builder, tutor, branch, lessonChat, figuresChat],
 		messages,
-		quizzes: [proveIt, ready, legacy, passed, done, missed, figNow, figEnd, figDone],
+		quizzes: [proveIt, ready, legacy, passed, done, missed, writing, failed, figNow, figEnd, figDone],
 		logs,
 		overrides: new Map(),
 		checkpoints: [
@@ -2109,6 +2161,89 @@ export function createFixture(): Api {
 		return c;
 	};
 	const unitsOf = (cid: string) => db.units.filter((u) => u.courseId === cid);
+	/** What each quiz's writer did, kept like the server keeps it: a count right after a count replaces it, the last 50. */
+	const progress = new Map<string, ProgressLine[]>();
+	const tell = (q: Quiz, kind: ProgressKind, text: string, at = now()) => {
+		const list = progress.get(q.id) ?? [];
+		const line: ProgressLine = { kind, text, at };
+		if (kind === 'count' && list.at(-1)?.kind === 'count') list[list.length - 1] = line;
+		else list.push(line);
+		if (list.length > 50) list.splice(0, list.length - 50);
+		progress.set(q.id, list);
+		emit({ type: 'quizProgress', courseId: q.courseId, quizId: q.id, line });
+	};
+	const EFFORT_WORDS = { low: 'low', medium: 'medium', normal: 'normal', extraHigh: 'extra high', max: 'max' } as const;
+	/**
+	 * A writer's moves for a quiz, like the server streams them: it plans, reads and thinks, then writes each question;
+	 * over 20 questions in near-equal batches of at most 15, each a call of its own. The third field is how many are
+	 * written once that line is told (the end of a batch).
+	 */
+	const writerScript = (q: Quiz): [ProgressKind, string, number?][] => {
+		const scope = q.config.unitIds.length ? q.config.unitIds.map((u) => db.units.find((x) => x.id === u)).filter((u) => !!u) : unitsOf(q.courseId);
+		const effort = q.config.effort ?? course(q.courseId).settings.effort ?? 'normal';
+		const n = q.config.count;
+		const parts = n > 20 ? Math.ceil(n / 15) : 1;
+		const lines: [ProgressKind, string, number?][] = [
+			['note', 'Starting the question writer'],
+			['note', `Writing ${n} questions${parts > 1 ? ` in ${parts} parts` : ''} at ${EFFORT_WORDS[effort]} effort, taking as long as it needs`],
+			['thought', 'Planning the quiz'],
+			['thought', `${n} questions over ${scope.length === 1 ? 'one unit' : `${scope.length} units`}. I’ll read each section first, then spread the kinds and the difficulty evenly.`]
+		];
+		const why = ['ask for the reason, not just the result', 'catch the usual sign slip', 'need one line of working'];
+		scope.slice(0, 5).forEach((u, i) => {
+			const ref = u.sourceRefs[0];
+			if (ref && db.sources.some((s) => s.id === ref.sourceId)) lines.push(['step', `Reading ${ref.locator}`]);
+			lines.push(['thought', `${u.title}: ${u.objectives[0] ?? u.summary}. These should ${why[i % why.length]}.`]);
+		});
+		let from = 0;
+		for (let p = 0; p < parts; p++) {
+			const size = Math.floor(n / parts) + (p < n % parts ? 1 : 0);
+			if (parts > 1) lines.push(['note', `Writing questions ${from + 1}–${from + size} of ${n}`]);
+			lines.push(['thought', p ? 'Different angles from the ones already written, then the next questions.' : 'Writing them now, checking each answer against the worked examples.']);
+			for (let i = 1; i <= size; i++) lines.push(['count', `Writing question ${from + i} of ${n}`]);
+			from += size;
+			lines.push(['note', 'Delivered, and every one checks out', from]);
+		}
+		return lines;
+	};
+	/**
+	 * Plays a writer's script from line `from`, one line every `every` ms; each finished batch is kept on the quiz
+	 * (the page says how many are written), then the quiz is ready (unless stopped or deleted).
+	 */
+	const playWriter = (q: Quiz, every: number, from = 0) => {
+		const script = writerScript(q);
+		script.slice(from).forEach(([kind, text, written], i) =>
+			void wait(every * (i + 1)).then(() => {
+				if (q.status !== 'writing') return;
+				tell(q, kind, text);
+				if (written !== undefined && written < q.config.count) {
+					q.questions = questionsFor(q.courseId, q.config).slice(0, written);
+					emit({ type: 'quizChanged', courseId: q.courseId, quizId: q.id });
+				}
+			})
+		);
+		void wait(every * (script.length - from + 1)).then(() => {
+			if (q.status !== 'writing' || !db.quizzes.includes(q)) return;
+			q.questions = questionsFor(q.courseId, q.config);
+			q.status = 'ready';
+			progress.delete(q.id);
+			emit({ type: 'quizChanged', courseId: q.courseId, quizId: q.id });
+		});
+	};
+	// the seeded mock exam: three minutes in, its first batch written (those lines already told), slow enough to watch
+	for (const q of db.quizzes.filter((x) => x.status === 'writing')) {
+		const script = writerScript(q);
+		const head = script.slice(0, script.findIndex(([, , written]) => written !== undefined) + 3);
+		head.forEach(([kind, text], i) => tell(q, kind, text, q.createdAt + Math.round(((i + 1) / head.length) * (now() - q.createdAt - 5000))));
+		q.questions = questionsFor(q.courseId, q.config).slice(0, head.findLast(([, , written]) => written !== undefined)?.[2] ?? 0);
+		playWriter(q, 2500, head.length);
+	}
+	// the seeded failure: it read, thought and wrote 23 of its 40 questions, then went quiet
+	for (const q of db.quizzes.filter((x) => x.status === 'failed')) {
+		const script = writerScript(q);
+		const head = script.slice(0, script.findIndex(([, text]) => text === `Writing question 23 of ${q.config.count}`) + 1);
+		head.forEach(([kind, text], i) => tell(q, kind, text, q.createdAt + (i + 1) * 21_000));
+	}
 	/** The app-wide scheduler: the demo library is short of a fit, so it runs on the defaults until one is made. */
 	const SCHEDULER_NEEDED = 1000;
 	let fit: { at: number; improvement: number } | null = null;
@@ -4111,16 +4246,30 @@ export function createFixture(): Api {
 				error: ''
 			};
 			db.quizzes.push(q);
-			void wait(1800).then(() => {
-				q.questions = questionsFor(cid, cfg);
-				q.status = 'ready';
-				emit({ type: 'quizChanged', courseId: cid, quizId: q.id });
-			});
+			// the writer's progress plays over about eight seconds, then the quiz is ready
+			playWriter(q, Math.max(60, Math.round(8000 / writerScript(q).length)));
 			return clone(q);
 		},
 		async quiz(qid) {
 			await tick();
 			return clone(quiz(qid));
+		},
+		async quizProgress(qid) {
+			await tick();
+			quiz(qid);
+			return clone(progress.get(qid) ?? []);
+		},
+		async stopQuiz(qid) {
+			await wait(120);
+			const q = quiz(qid);
+			if (q.status === 'writing') {
+				// the played writer sees it and stops telling
+				q.status = 'failed';
+				q.questions = [];
+				q.error = 'You stopped the writer before it finished.';
+				emit({ type: 'quizChanged', courseId: q.courseId, quizId: q.id });
+			}
+			return clone(q);
 		},
 		async startQuiz(qid) {
 			await tick();

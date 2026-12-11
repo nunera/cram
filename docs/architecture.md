@@ -222,6 +222,8 @@ modified.
 | GET `/courses/:id/quizzes` | → `Quiz[]` (newest first) |
 | POST `/courses/:id/quizzes` | `QuizConfig` → `Quiz` (status Writing; an agent writes questions of the kinds the course's Question types allow; `QuizChanged` when Ready/Failed) |
 | GET `/quizzes/:id` | → `Quiz` |
+| GET `/quizzes/:id/progress` | → `ProgressLine[]`: the writer's last 50 lines while the quiz is written (and after it failed, until the server restarts); each new one also arrives as `QuizProgress` |
+| POST `/quizzes/:id/stop` | → `Quiz`: stops the writer (its omp is killed) and the quiz fails as stopped, keeping its progress log; a quiz Writing with no writer (the server restarted under it) fails the same way; one no longer Writing comes back unchanged. Deleting a quiz being written stops its writer too |
 | POST `/quizzes/:id/start` | → `Quiz` (InProgress, started_at) |
 | POST `/quizzes/:id/answer` | `AnswerInput` → `Answer` (`sure` 1–10 set before the reveal, required when the quiz asks how sure, except with `pass` "Not sure" / "I don't know", which store an empty response, score 0 and the marker; auto-graded now, or Pending and graded by an agent in the background; with feedback after each question the first answer stands, with feedback at the end it can change until Finish) |
 | POST `/quizzes/:id/reflect` | `AnswerReflection` → `Answer` (the optional comment on an answer's feedback) |
@@ -247,6 +249,7 @@ modified.
 | POST `/widgets/:id/reply` | `WidgetReply` → 204 (answers an agent's `ask_learner`; a choice question is graded on the card at once with the key stored with the question, so it still grades after a restart; `stuck` instead of an answer climbs the stuck ladder) |
 | POST `/lessons/:id/reply` | `LessonResponse` → 204 (a control under a `teach_step` lesson card; 409 once answered) |
 | GET `/events` | SSE stream of `Event` (one JSON per `data:` line; `event: message`) |
+| GET `/version` | → `BuildInfo` (`build`: a hash over every file of the embedded web build; `Cache-Control: no-store`). A tab remembers the build it booted with and asks again on focus, every minute while the event stream is up and when the stream reconnects; another build shows "CRAM was updated · Reload" at the top (`build.svelte.ts`). Never in the dev server or the demo |
 
 Sharing routes (`/courses/:id/export`, `/courses/:id/publish`, `/courses/:id/update`, `/import/preview`,
 `/import/:token` with an optional `ImportChoice { acceptLinks }`), the `.cram` bundle format (version 2 when it carries
@@ -350,6 +353,20 @@ omp --mode rpc --no-ui --no-title --no-skills --no-rules --no-context-files --no
   what the learner said on New course's first step and answers with `submit_heard`; it runs before any course exists,
   so it has no sources, no course model and no built-in tools (`--no-tools`, `--thinking low`), and its arguments are
   checked (a real `examAt` today or later, minutes 0–600, lists cleaned) with one chance to fix them.
+- **How long a worker may take** (`workers::Patience`): writers (quiz questions, priming questions, cram sheet, the
+  multiple-choice rewrite) take as long as they need (`Unlimited`): a quiet agent is thinking, not stuck, so they end
+  early only when omp's process exits (the error quotes its last stderr lines), the model reports an error, or the
+  learner stops the quiz writer. Grading (90 s), checking (30 s) and the hearer (90 s), which someone waits on, keep
+  one fixed deadline (`Within`).
+- **Quiz writing progress** (`agent/progress.rs`): the quiz writer's frames become `ProgressLine`s, a thinking
+  paragraph each, each built-in tool call in the words of its intent (`Reading Stewart §2.3 p. 95`), a running count
+  while `submit_questions` streams (`Writing question 4 of 12`, counted on the streamed `unitId` keys; a count replaces
+  the one before), and CRAM's own notes (started, sent back to be fixed, delivered). A quiz over 20 questions is
+  written in batches of about 15 by one writer with no time limit (each batch told what is already written, a repeat
+  sent back); each batch opens with a note (`Writing questions 16–30 of 100`), its count goes on from there, and the
+  questions so far are stored on the Writing quiz so the page says how many are written (a stopped or failed quiz
+  keeps none). Lines are kept in memory per quiz (last 50, dropped once the quiz is Ready) and streamed as
+  `Event::QuizProgress`; the quiz page shows them under See progress, and on the failure page.
 - Unavailable omp (not on PATH, no model): `AgentInfo.available = false` with the reason; every non-agent feature works.
 - **Effort** (`Effort`: Low / Medium / Normal / Extra high / Max; the course default in `CourseSettings.effort`, per
   chat in `Chat.effort`, per run on builds and quizzes): always passed as `--thinking`, with Normal at omp's own
@@ -439,8 +456,9 @@ ticks, curves sampled adaptively (`sample.ts`: split while the midpoint strays 0
 undefined or at a pole between neighbours on opposite sides of the box), regions filled with an SVG pattern of the
 8×8 Bayer matrix at a fixed density (no filters), arrowheads, open/closed dots, KaTeX labels as HTML over the SVG,
 placed by `place.ts` (each item offers candidate spots, nearest first: along its curve, the eight compass points
-round a point or vector, inside a region; labels are measured once per set of texts and placed greedily, most
-constrained first, clear of other labels, of every drawn stroke, of the tick labels and inside the frame; a label
+round a point or vector, beside a vline's ends or along an hline, inside a region; labels are measured once per set
+of texts and placed greedily, most constrained first, clear of other labels, of every drawn stroke (curves, vlines and
+hlines, and every dot, open or closed, as a small square), of the tick labels and inside the frame; a label
 with no clean spot or over 28 characters goes to a legend under the plot; while a slider moves, labels follow their
 chosen spot each frame and are placed anew at most ten times a second and on release),
 a crosshair readout of the nearest function, and `Slider.svelte` rows that redraw it per frame. Colours are CSS

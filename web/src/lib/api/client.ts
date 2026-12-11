@@ -61,6 +61,7 @@ import type {
 	PriorPatch,
 	ProfileOffer,
 	Profile,
+	ProgressLine,
 	PublishResult,
 	Quiz,
 	QuickCram,
@@ -138,6 +139,10 @@ export interface Api {
 	quizzes(courseId: string): Promise<Quiz[]>;
 	createQuiz(courseId: string, body: QuizConfig): Promise<Quiz>;
 	quiz(id: string): Promise<Quiz>;
+	/** What the agent writing a quiz has done so far (its last 50 lines; empty once the quiz is written). */
+	quizProgress(id: string): Promise<ProgressLine[]>;
+	/** Stops the writer of a quiz being written: the quiz fails as stopped (a written one comes back as it is). */
+	stopQuiz(id: string): Promise<Quiz>;
 	startQuiz(id: string): Promise<Quiz>;
 	answer(quizId: string, body: AnswerInput): Promise<Answer>;
 	/** A comment the learner adds on the feedback after an answer (how sure comes with the answer itself). */
@@ -437,6 +442,8 @@ export const http: Api = {
 	quizzes: (courseId) => call('GET', `/courses/${enc(courseId)}/quizzes`),
 	createQuiz: (courseId, b) => call('POST', `/courses/${enc(courseId)}/quizzes`, b),
 	quiz: (id) => call('GET', `/quizzes/${enc(id)}`),
+	quizProgress: (id) => call('GET', `/quizzes/${enc(id)}/progress`),
+	stopQuiz: (id) => call('POST', `/quizzes/${enc(id)}/stop`),
 	startQuiz: (id) => call('POST', `/quizzes/${enc(id)}/start`),
 	answer: (id, b) => call('POST', `/quizzes/${enc(id)}/answer`, b),
 	reflectAnswer: (id, b) => call('POST', `/quizzes/${enc(id)}/reflect`, b),

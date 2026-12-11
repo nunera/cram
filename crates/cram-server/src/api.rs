@@ -2,7 +2,7 @@
 
 use std::convert::Infallible;
 use std::path::{Path as FsPath, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use axum::Json;
 use axum::Router;
@@ -18,6 +18,7 @@ use futures_util::{Stream, StreamExt};
 use rust_embed::RustEmbed;
 use serde::Deserialize;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 use tokio_stream::wrappers::BroadcastStream;
 
@@ -65,6 +66,8 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/scheduler/fit", post(fit_scheduler))
         .route("/courses/{id}/quizzes", get(quizzes).post(create_quiz))
         .route("/quizzes/{id}", get(quiz).delete(delete_quiz))
+        .route("/quizzes/{id}/progress", get(quiz_progress))
+        .route("/quizzes/{id}/stop", post(stop_quiz))
         .route("/quizzes/{id}/start", post(start_quiz))
         .route("/quizzes/{id}/answer", post(answer))
         .route("/quizzes/{id}/reflect", post(reflect))
@@ -137,6 +140,7 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/inbox/{id}/open", post(open_inbox))
         .route("/courses/{id}/send", post(send_course))
         .route("/events", get(events))
+        .route("/version", get(version))
         .fallback(|| async { ApiErr::not_found("API route") });
     let router = Router::new().nest("/api", api).fallback(spa).with_state(app);
     guard::protect(router, guard)
@@ -538,7 +542,17 @@ async fn quiz(State(app): S, Path(id): Path<String>) -> J<Quiz> {
     Ok(Json(app.db.call(move |c| db::quiz(c, &id)).await?))
 }
 
+async fn quiz_progress(State(app): S, Path(id): Path<String>) -> J<Vec<ProgressLine>> {
+    Ok(Json(app.agents.progress(&id)))
+}
+
+async fn stop_quiz(State(app): S, Path(id): Path<String>) -> J<Quiz> {
+    Ok(Json(workers::stop_writing(&app, id).await?))
+}
+
 async fn delete_quiz(State(app): S, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    app.agents.stop_writing(&id);
+    app.agents.progress_clear(&id);
     app.delete_quiz(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1047,6 +1061,34 @@ async fn events(State(app): S) -> Sse<impl Stream<Item = Result<SseEvent, Infall
 #[allow_missing = true]
 struct Ui;
 
+/// The embedded web build's id: [`web_build_hash`] of its files, computed once.
+static BUILD_ID: LazyLock<String> = LazyLock::new(|| {
+    web_build_hash(
+        Ui::iter().filter_map(|name| Ui::get(&name).map(|f| (name.into_owned(), f.metadata.sha256_hash()))).collect(),
+    )
+});
+
+fn build_id() -> &'static str {
+    &BUILD_ID
+}
+
+/// A short hash over every file's name and content hash, in name order: any change to the built web app changes it.
+fn web_build_hash(mut files: Vec<(String, [u8; 32])>) -> String {
+    files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    let mut hash = Sha256::new();
+    for (name, sha) in &files {
+        hash.update(name.as_bytes());
+        hash.update([0]);
+        hash.update(sha);
+    }
+    hash.finalize()[..8].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// `GET /version`: never cached, so a tab asking again always hears the running server.
+async fn version() -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, "no-store")], Json(BuildInfo { build: build_id().to_owned() }))
+}
+
 async fn spa(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
     let (file, name) = match Ui::get(path).filter(|_| !path.is_empty()) {
@@ -1069,4 +1111,51 @@ async fn spa(uri: Uri) -> Response {
         file.data.into_owned(),
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_build_id_is_present_and_stable_within_a_build() {
+        let id = build_id();
+        assert_eq!(id.len(), 16, "{id}");
+        assert!(id.bytes().all(|b| b.is_ascii_hexdigit()), "{id}");
+        assert_eq!(build_id(), id);
+        assert!(std::ptr::eq(build_id(), id), "computed once per process");
+        let files = Ui::iter().filter_map(|name| Ui::get(&name).map(|f| (name.into_owned(), f.metadata.sha256_hash())));
+        assert_eq!(web_build_hash(files.collect()), id, "the hash of the embedded files");
+    }
+
+    #[test]
+    fn the_build_id_follows_every_file_of_the_web_build() {
+        let build = || vec![("index.html".to_owned(), [1u8; 32]), ("_app/immutable/a.js".to_owned(), [2u8; 32])];
+        let id = web_build_hash(build());
+        let mut reordered = build();
+        reordered.reverse();
+        assert_eq!(web_build_hash(reordered), id, "order doesn't matter");
+        let mut changed = build();
+        changed[1].1[0] = 3;
+        assert_ne!(web_build_hash(changed), id, "a changed file");
+        let mut renamed = build();
+        renamed[1].0 = "_app/immutable/b.js".to_owned();
+        assert_ne!(web_build_hash(renamed), id, "a renamed file");
+        let mut more = build();
+        more.push(("robots.txt".to_owned(), [0u8; 32]));
+        assert_ne!(web_build_hash(more), id, "an added file");
+        assert_eq!(web_build_hash(Vec::new()).len(), 16, "even with no web build");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_version_route_answers_the_build_id_uncached() {
+        let app = crate::share::tests::app("http://127.0.0.1:9", "api-version");
+        let (base, client) = crate::guard::tests::serve(&app).await;
+        let res = client.build().expect("client").get(format!("{base}/api/version")).send().await.expect("get");
+        assert_eq!(res.status(), reqwest::StatusCode::OK);
+        assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store");
+        let info: BuildInfo = res.json().await.expect("BuildInfo");
+        assert_eq!(info.build, build_id());
+        std::fs::remove_dir_all(&app.data).ok();
+    }
 }

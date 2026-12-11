@@ -2,18 +2,19 @@
 
 pub mod chat;
 pub mod lesson;
+pub mod progress;
 pub mod prompts;
 pub mod rpc;
 pub mod tools;
 pub mod workers;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
-use contract::{AgentInfo, Course, Effort};
+use contract::{AgentInfo, Course, Effort, ProgressLine};
 use serde_json::{Value, json};
 
 use crate::app::AppRef;
@@ -35,6 +36,10 @@ pub struct Agents {
     grading: Mutex<HashSet<String>>,
     /// Quizzes whose typed questions are being rewritten as multiple choice.
     rewriting: Mutex<HashSet<String>>,
+    /// The progress log of each quiz being written, or that failed since the server started.
+    progress: Mutex<HashMap<String, VecDeque<ProgressLine>>>,
+    /// What stops each quiz writer at work, by quiz id.
+    writers: Mutex<HashMap<String, tokio_util::sync::CancellationToken>>,
     procs: Mutex<Vec<Weak<Omp>>>,
 }
 
@@ -64,6 +69,8 @@ impl Agents {
             grader: tokio::sync::Mutex::new(None),
             grading: Mutex::default(),
             rewriting: Mutex::default(),
+            progress: Mutex::default(),
+            writers: Mutex::default(),
             procs: Mutex::default(),
         }
     }
@@ -209,6 +216,36 @@ impl Agents {
 
     pub fn end_rewriting(&self, quiz_id: &str) {
         lock(&self.rewriting).remove(quiz_id);
+    }
+
+    /// One more line in a quiz's progress log.
+    pub fn progress_push(&self, quiz_id: &str, line: ProgressLine) {
+        progress::push(lock(&self.progress).entry(quiz_id.to_owned()).or_default(), line);
+    }
+
+    /// A quiz's progress log, oldest first; empty when it has none here.
+    pub fn progress(&self, quiz_id: &str) -> Vec<ProgressLine> {
+        lock(&self.progress).get(quiz_id).map(|l| l.iter().cloned().collect()).unwrap_or_default()
+    }
+
+    pub fn progress_clear(&self, quiz_id: &str) {
+        lock(&self.progress).remove(quiz_id);
+    }
+
+    /// A quiz's writer is at work; cancelling `stop` stops it.
+    pub fn begin_writing(&self, quiz_id: &str, stop: tokio_util::sync::CancellationToken) {
+        lock(&self.writers).insert(quiz_id.to_owned(), stop);
+    }
+
+    pub fn end_writing(&self, quiz_id: &str) {
+        lock(&self.writers).remove(quiz_id);
+    }
+
+    /// Stops a quiz's writer, when one is at work.
+    pub fn stop_writing(&self, quiz_id: &str) {
+        if let Some(stop) = lock(&self.writers).remove(quiz_id) {
+            stop.cancel();
+        }
     }
 
     /// Closes every omp (stdin EOF), waits briefly for them to exit, then kills the rest.

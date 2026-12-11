@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { LEGEND, place, rectOf, type Cand, type Scene, type Want } from './place.ts';
-import { draw, fit, load } from './figure.ts';
+import { DOT, draw, fit, load } from './figure.ts';
 import type { View } from './sample.ts';
 
 const empty: Scene = { w: 400, h: 300, strokes: [], axes: [], blocks: [] };
@@ -71,4 +71,44 @@ test("Michael's |x| and x^3 figure: short labels sit apart and off both curves",
 	for (const w of wants) assert.notEqual(p.get(w.key), LEGEND, `${w.text} found a spot`);
 	const rects = wants.map((w) => box(p, w));
 	for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) assert.ok(apart(rects[i], rects[j]));
+});
+
+test('labels keep off open and closed dots, vlines and hlines', () => {
+	const m = load(
+		JSON.stringify({
+			x: [-3, 7],
+			y: [-5, 7],
+			items: [
+				{ type: 'function', fn: '1/(x-2) + 1', label: '$f$' },
+				{ type: 'vline', x: 2, dashed: true, label: '$x = 2$' },
+				{ type: 'hline', y: 1, dashed: true, label: '$y = 1$' },
+				{ type: 'function', fn: '(x^2-4)/(x-2)', domain: [-3, 3], open: [2], closed: [-1], label: '$g$' },
+				{ type: 'point', at: [5, 3], open: true, label: '$P$' }
+			]
+		})
+	);
+	const f = fit(m);
+	const v: View = { x0: f.x0, x1: f.x1, y0: f.y0, y1: f.y1, w: 400, h: 250 };
+	const d = draw(m, v, []);
+	const dots = d.prims.flatMap((q) => (q.k === 'dot' ? [q] : []));
+	assert.equal(dots.length, 3);
+	for (const q of dots)
+		assert.ok(
+			d.strokes.some((s) => s.length === 10 && s[0] === q.x - DOT && s[1] === q.y - DOT),
+			'each dot, open or closed, is an obstacle'
+		);
+	const wants = d.labels.map((l) => want(l.key, l.cands, l.text, 34, 18));
+	assert.equal(wants.length, 5, 'vline and hline labels are placed too');
+	const p = place(wants, { w: v.w, h: v.h, strokes: d.strokes, axes: [], blocks: [] });
+	const rects = wants.map((w) => {
+		assert.notEqual(p.get(w.key), LEGEND, `${w.text} found a spot`);
+		return box(p, w);
+	});
+	for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) assert.ok(apart(rects[i], rects[j]));
+	const x2 = (2 - v.x0) / (v.x1 - v.x0) * v.w;
+	const y1 = ((v.y1 - 1) / (v.y1 - v.y0)) * v.h;
+	for (const r of rects) {
+		assert.ok(!(r.x0 < x2 && x2 < r.x1), 'off the vline');
+		assert.ok(!(r.y0 < y1 && y1 < r.y1), 'off the hline');
+	}
 });

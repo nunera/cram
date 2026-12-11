@@ -3,6 +3,7 @@
 	import Check from '@lucide/svelte/icons/check';
 	import Minus from '@lucide/svelte/icons/minus';
 	import Timer from '@lucide/svelte/icons/timer';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import Button from '#lib/dx/Button.svelte';
@@ -15,6 +16,7 @@
 	import Markdown from '#lib/components/Markdown.svelte';
 	import ChoiceList from '#lib/components/study/ChoiceList.svelte';
 	import SureRail, { nudge, ZONES } from '#lib/components/study/SureRail.svelte';
+	import WriterLog from '#lib/components/study/WriterLog.svelte';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
 	import type { Answer, AnswerPass, Question } from '#lib/api/bindings.ts';
@@ -100,6 +102,30 @@
 	$effect(() => {
 		if (left === 0 && quiz?.status === 'inProgress' && !busy) void finish();
 	});
+
+	// while the questions are written: how long it has been, and (on asking) what the writer is doing; a failed
+	// quiz shows what it did last
+	const progress = $derived(quiz?.status === 'writing' || quiz?.status === 'failed' ? store.progressOf(qid) : null);
+	const writingFor = $derived(quiz ? Math.max(0, now - quiz.createdAt) : 0);
+	let seeing = $state(false);
+	$effect(() => {
+		if (quiz?.status !== 'writing') return;
+		now = Date.now();
+		const t = setInterval(() => (now = Date.now()), 1000);
+		return () => clearInterval(t);
+	});
+	/** Stops the writer: the quiz fails as stopped, with Try again and what the writer did. */
+	let stopping = $state(false);
+	async function stopWriting() {
+		stopping = true;
+		try {
+			store.upsertQuiz(await api.stopQuiz(qid));
+		} catch (e) {
+			ui.say(`Couldn’t stop the writer: ${message(e)}`);
+		} finally {
+			stopping = false;
+		}
+	}
 
 	function clear() {
 		picked = null;
@@ -421,12 +447,33 @@
 			<section class="intro">
 				<div class="band" aria-hidden="true"><DotField energy={0.8} /></div>
 				<p class="writing"><Loader kind="spiral" size={18} label="Writing" /> <span>{quiz.questions.length ? `Writing ${quiz.questions.length} of ${cfg.count} questions` : `Writing ${cfg.count} questions`}{cfg.unitIds.length ? ` on ${cfg.unitIds.map(title).join(', ')}` : ''}…</span></p>
-				<p class="dx-hint">{cfg.count > 20 ? `A quiz this long is written about 15 questions at a time, roughly two minutes each, so about ${Math.ceil(cfg.count / 15) * 2} minutes.` : 'This usually takes under a minute.'} It opens here by itself.</p>
+				<p class="dx-hint">
+					<span class="num">{clock(writingFor)}</span> so far. There’s no time limit: {cfg.count > 20
+						? `a quiz this long is written in ${Math.ceil(cfg.count / 15)} parts of about 15 questions, and at high effort can take 20 minutes or more.`
+						: 'a short quiz takes a minute or two, longer at high effort.'} It opens here by itself.
+				</p>
+				<div class="row end acts">
+					<button type="button" class="dx-link see" class:open={seeing} aria-expanded={seeing} aria-controls="writer-log" onclick={() => (seeing = !seeing)}>
+						<ChevronRight size={13} aria-hidden="true" />{seeing ? 'Hide progress' : 'See progress'}
+					</button>
+					<button type="button" class="dx-link quiet" disabled={stopping} onclick={stopWriting}>{stopping ? 'Stopping…' : 'Stop writing'}</button>
+				</div>
+				{#if seeing}
+					<div id="writer-log" class="logwrap">
+						<WriterLog lines={progress?.value ?? []} from={quiz.createdAt} empty={progress?.error ? `Couldn’t load the progress: ${progress.error}` : 'Starting the writer…'} />
+					</div>
+				{/if}
 			</section>
 		{:else if quiz.status === 'failed'}
 			<section class="intro">
 				<h1 class="dx-title">This quiz couldn’t be written</h1>
 				<p class="dx-soft">{quiz.error || 'The question writer stopped without an answer.'}</p>
+				{#if progress?.value?.length}
+					<div class="logwrap">
+						<span class="dx-label">What the writer did last</span>
+						<WriterLog lines={progress.value} from={quiz.createdAt} label="What the writer did last" />
+					</div>
+				{/if}
 				<div class="row"><Button variant="secondary" busy={retaking} onclick={retake}>Try again</Button><a href={`/c/${courseId}/quizzes`}>Back to quizzes</a></div>
 			</section>
 		{:else if quiz.status === 'ready'}
@@ -658,6 +705,35 @@
 		align-items: center;
 		gap: 10px;
 		font-size: 16px;
+	}
+	.dx-link.see {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		color: var(--dx-ink-3);
+	}
+	.dx-link.see:hover {
+		color: var(--dx-ink-2);
+	}
+	.see :global(svg) {
+		transition: transform 160ms var(--dx-ease);
+	}
+	.see.open :global(svg) {
+		transform: rotate(90deg);
+	}
+	.acts {
+		inline-size: 100%;
+	}
+	.dx-link.quiet {
+		color: var(--dx-ink-3);
+	}
+	.dx-link.quiet:hover {
+		color: var(--dx-ink-2);
+	}
+	.logwrap {
+		inline-size: 100%;
+		display: grid;
+		gap: 8px;
 	}
 	.facts {
 		margin: 0;

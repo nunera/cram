@@ -641,6 +641,31 @@ pub struct Quiz {
     pub error: String,
 }
 
+/// One line of what the agent writing a quiz is doing, shown while it writes and after it fails. The server keeps a
+/// quiz's last 50 in memory (`GET /quizzes/:id/progress`) and streams each new one (`QuizProgress`).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProgressLine {
+    pub kind: ProgressKind,
+    /// One human line.
+    pub text: String,
+    #[specta(type = Num)]
+    pub at: Ms,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ProgressKind {
+    /// A paragraph of the agent's thinking (or of its words).
+    Thought,
+    /// A tool it used ("Reading Stewart §2.3 p. 95").
+    Step,
+    /// How far through the questions it is ("Writing question 4 of 12"). A count right after a count replaces it.
+    Count,
+    /// What CRAM did with its work ("Question 3 went back to be fixed: …").
+    Note,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Answer {
@@ -1286,17 +1311,35 @@ pub struct FigureItem {
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "type")]
 pub enum FigureShape {
-    /// y = fn(x), over `domain` (default: the whole window).
+    /// y = fn(x), over `domain` (default: the whole window), with a hollow dot on the curve at each x in `open` and a
+    /// filled one at each x in `closed`: a piecewise function's ends, a hole. Where fn is undefined at that x (a hole
+    /// like (x^2-4)/(x-2) at 2) the dot sits at its limit.
     Function {
         #[serde(rename = "fn")]
         f: String,
         #[serde(default)]
         #[specta(optional)]
         domain: Option<FigurePoint>,
+        #[serde(default)]
+        #[specta(optional)]
+        open: Option<Vec<FigureExpr>>,
+        #[serde(default)]
+        #[specta(optional)]
+        closed: Option<Vec<FigureExpr>>,
     },
     /// (x(t), y(t)) for t in `t`.
     Parametric { x: String, y: String, t: FigurePoint },
-    Point { at: FigurePoint },
+    /// A filled dot, or a hollow one when `open`.
+    Point {
+        at: FigurePoint,
+        #[serde(default)]
+        #[specta(optional)]
+        open: Option<bool>,
+    },
+    /// The vertical line x = `x` (an asymptote, a bound), across the window.
+    Vline { x: FigureExpr },
+    /// The horizontal line y = `y`, across the window.
+    Hline { y: FigureExpr },
     /// An arrow from `from` (default the origin) to `to`.
     Vector {
         to: FigurePoint,
@@ -1447,6 +1490,12 @@ pub enum Event {
     QuizChanged {
         course_id: Id,
         quiz_id: Id,
+    },
+    /// The agent writing a quiz did something: one more line for its progress log.
+    QuizProgress {
+        course_id: Id,
+        quiz_id: Id,
+        line: ProgressLine,
     },
     PlanChanged {
         course_id: Id,
@@ -1764,6 +1813,15 @@ pub struct AgentInfo {
     pub no_thinking: Vec<String>,
     pub running: u32,
     pub error: String,
+}
+
+/// The running server's web build (`GET /version`). An open tab compares it with the one it loaded with; a different
+/// one means CRAM was rebuilt under it, and the tab offers a reload.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BuildInfo {
+    /// A hash over every file of the embedded web build.
+    pub build: String,
 }
 
 // ───────────────────────────── sharing ─────────────────────────────
@@ -2277,6 +2335,8 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         Question,
         QuizStatus,
         Quiz,
+        ProgressLine,
+        ProgressKind,
         Answer,
         AnswerPass,
         GradedBy,
@@ -2345,6 +2405,7 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         TtsRequest,
         ApiError,
         AgentInfo,
+        BuildInfo,
         ShareOptions,
         CourseOrigin,
         ShareInfo,

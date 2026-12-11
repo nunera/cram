@@ -5,6 +5,7 @@
  */
 import { api, type StreamState } from './client.ts';
 import { account } from '../account.svelte.ts';
+import { build } from '../build.svelte.ts';
 import type {
 	AgentInfo,
 	Card,
@@ -19,6 +20,7 @@ import type {
 	Plan,
 	PrimingResult,
 	PrimingSession,
+	ProgressLine,
 	Quiz,
 	UpdateCheck
 } from './bindings.ts';
@@ -94,6 +96,8 @@ export class CourseStore {
 	streaming = $state<Record<string, Streaming>>({});
 	/** Single quizzes opened for taking, by id. */
 	readonly quiz = new Map<string, Resource<Quiz>>();
+	/** The progress log of quizzes being written (or that failed), by quiz id, loaded when one is opened. */
+	readonly progress = new Map<string, Resource<ProgressLine[]>>();
 	/** Whether the share this course came from has a newer revision (imported courses only). */
 	readonly update: Resource<UpdateCheck>;
 	/** The update revision the learner chose "Later" for; the banner stays away until a newer one. */
@@ -185,6 +189,16 @@ export class CourseStore {
 		return r;
 	}
 
+	progressOf(quizId: string): Resource<ProgressLine[]> {
+		let r = this.progress.get(quizId);
+		if (!r) {
+			r = new Resource(() => api.quizProgress(quizId));
+			this.progress.set(quizId, r);
+			later(r);
+		}
+		return r;
+	}
+
 	/** Puts a chat into the graph's list (new or changed) without waiting for a refetch. */
 	upsertChat(chat: Chat): void {
 		const g = this.graph.value;
@@ -268,6 +282,16 @@ export class CourseStore {
 					}
 				);
 				break;
+			case 'quizProgress': {
+				const list = this.progress.get(e.quizId)?.value;
+				if (list) {
+					// like the server: a count right after a count replaces it, and the last 50 are kept
+					if (e.line.kind === 'count' && list.at(-1)?.kind === 'count') list[list.length - 1] = e.line;
+					else list.push(e.line);
+					if (list.length > 50) list.splice(0, list.length - 50);
+				}
+				break;
+			}
 			case 'planChanged':
 				if (this.plan.value || this.plan.loading) void this.plan.load();
 				break;
@@ -313,6 +337,8 @@ class Live {
 	readonly courses = new Resource<Course[]>(() => api.courses());
 	#stores = new Map<string, CourseStore>();
 	#close: (() => void) | undefined;
+	/** The stream dropped since it was last open (a retry goes `retrying` → `connecting` → `open`). */
+	#gap = false;
 
 	/** Opens the stream once for the app's lifetime. */
 	start(): () => void {
@@ -320,10 +346,16 @@ class Live {
 			this.#close = api.subscribe(
 				(e) => this.#dispatch(e),
 				(s) => {
-					const wasDown = this.state === 'retrying';
 					this.state = s;
-					// back after a gap: events were missed, so everything open is refetched
-					if (s === 'open' && wasDown) this.#refreshAll();
+					build.up = s === 'open';
+					if (s === 'retrying') this.#gap = true;
+					// back after a gap: events were missed, so everything open is refetched, and the server may be a
+					// newer CRAM
+					if (s === 'open' && this.#gap) {
+						this.#gap = false;
+						this.#refreshAll();
+						void build.check();
+					}
 				}
 			);
 		}
@@ -372,6 +404,7 @@ class Live {
 			if (s.graph.value) void s.graph.load();
 			if (s.plan.value) void s.plan.load();
 			if (s.quizzes.value) void s.quizzes.load();
+			for (const r of s.progress.values()) void r.load();
 			for (const r of s.messages.values()) void r.load();
 			if (s.priming.value !== undefined) void s.priming.load();
 			if (s.cram.value !== undefined) void s.cram.load();

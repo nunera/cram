@@ -451,9 +451,11 @@ fn eval(n: &Node, vals: &[f64]) -> f64 {
 // ───────────────────────────── figure specs ─────────────────────────────
 
 const TYPES: &[(&str, &[&str])] = &[
-    ("function", &["fn", "domain"]),
+    ("function", &["fn", "domain", "open", "closed"]),
     ("parametric", &["x", "y", "t"]),
-    ("point", &["at"]),
+    ("point", &["at", "open"]),
+    ("vline", &["x"]),
+    ("hline", &["y"]),
     ("vector", &["to", "from"]),
     ("segment", &["from", "to"]),
     ("line", &["through"]),
@@ -537,6 +539,29 @@ fn drawable(scope: &Scope, field: &str, src: &str, e: &Expr, (a, b): (f64, f64))
     }
 }
 
+/// Where a dot at `x` sits on a curve: its value there, or, where it is undefined (a hole like (x^2-4)/(x-2) at 2, a
+/// domain end), its limit from inside `lo..=hi`. `None` at a pole or a jump: no one place for the dot.
+fn dot_y(f: impl Fn(f64) -> f64, x: f64, (lo, hi): (f64, f64)) -> Option<f64> {
+    let y = f(x);
+    if y.is_finite() {
+        return Some(y);
+    }
+    let near = |a: f64, b: f64| (a - b).abs() <= 1e-3 * a.abs().max(1.0);
+    let h = 1e-6 * x.abs().max(1.0);
+    // a one-sided limit: two steps in, settled on one value
+    let side = |d: f64| {
+        if !(lo..=hi).contains(&(x + 2.0 * d)) {
+            return None;
+        }
+        let (a, b) = (f(x + d), f(x + 2.0 * d));
+        (a.is_finite() && b.is_finite() && near(a, b)).then_some(a)
+    };
+    match (side(-h), side(h)) {
+        (Some(l), Some(r)) => near(l, r).then_some((l + r) / 2.0),
+        (l, r) => l.or(r),
+    }
+}
+
 fn check_item(it: &FigureItem, base: &Scope, window: (f64, f64)) -> Result<(), String> {
     let xs = base.with("x");
     let curve = |field: &str, src: &str, over: (f64, f64)| -> Result<Expr, String> {
@@ -545,12 +570,26 @@ fn check_item(it: &FigureItem, base: &Scope, window: (f64, f64)) -> Result<(), S
         Ok(e)
     };
     match &it.shape {
-        FigureShape::Function { f, domain } => {
+        FigureShape::Function { f, domain, open, closed } => {
             let over = match domain {
                 Some(d) => range(base, "domain", d)?,
                 None => window,
             };
-            curve("fn", f, over)?;
+            let e = curve("fn", f, over)?;
+            // a dot may sit off the window, but not off the curve's own domain
+            let bounds = if domain.is_some() { over } else { (f64::NEG_INFINITY, f64::INFINITY) };
+            for (name, list) in [("open", open), ("closed", closed)] {
+                for (i, at) in list.iter().flatten().enumerate() {
+                    let field = format!("{name}[{i}]");
+                    let x = base.num(&field, at)?;
+                    if !(bounds.0..=bounds.1).contains(&x) {
+                        return Err(format!("`{field}` x = {x} is outside the domain [{}, {}]", over.0, over.1));
+                    }
+                    if dot_y(|v| e.eval(&xs.at(v)), x, bounds).is_none() {
+                        return Err(format!("`{field}` x = {x}: `fn` = \"{f}\" has no value there, and no limit to put a dot at"));
+                    }
+                }
+            }
         }
         FigureShape::Parametric { x, y, t } => {
             let ts = base.with("t");
@@ -560,8 +599,14 @@ fn check_item(it: &FigureItem, base: &Scope, window: (f64, f64)) -> Result<(), S
                 drawable(&ts, field, src, &e, over)?;
             }
         }
-        FigureShape::Point { at } | FigureShape::Text { at, .. } => {
+        FigureShape::Point { at, .. } | FigureShape::Text { at, .. } => {
             base.point("at", at)?;
+        }
+        FigureShape::Vline { x } => {
+            base.num("x", x)?;
+        }
+        FigureShape::Hline { y } => {
+            base.num("y", y)?;
         }
         FigureShape::Vector { to, from } => {
             base.point("to", to)?;
@@ -823,6 +868,8 @@ fn type_name(s: &FigureShape) -> &'static str {
         FigureShape::Function { .. } => "function",
         FigureShape::Parametric { .. } => "parametric",
         FigureShape::Point { .. } => "point",
+        FigureShape::Vline { .. } => "vline",
+        FigureShape::Hline { .. } => "hline",
         FigureShape::Vector { .. } => "vector",
         FigureShape::Segment { .. } => "segment",
         FigureShape::Line { .. } => "line",

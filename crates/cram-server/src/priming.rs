@@ -19,7 +19,7 @@ use tokio::sync::Semaphore;
 
 use crate::agent::prompts::Prompt;
 use crate::agent::tools::args;
-use crate::agent::workers::{self, QuestionArg, Worker, validate_question};
+use crate::agent::workers::{self, Patience, QuestionArg, Worker, validate_question};
 use crate::app::{AppRef, Snapshot, clock, new_id, now_ms};
 use crate::db::{self, PrimingAnswerRow, SessionRow};
 use crate::error::{ApiErr, ApiResult};
@@ -28,7 +28,6 @@ use crate::share;
 const TOOL: &str = "submit_priming_questions";
 /// Units per writer.
 const BATCH: usize = 8;
-const WRITE_TIMEOUT: Duration = Duration::from_secs(6 * 60);
 /// Map edits that change which units are Known refresh the Prove it quiz once they settle.
 const PROVE_IT_DEBOUNCE: Duration = Duration::from_secs(3);
 /// Longest note on what the learner knew, in characters.
@@ -1301,7 +1300,7 @@ async fn write_batch(app: &AppRef, course_id: &str, unit_ids: &[Id]) -> Result<V
     let types = snap.course.settings.question_types;
     let message = writer_message(&units, &sources, types);
     let mut worker = Worker::spawn(app, course_id, Prompt::PrimingWriter, TOOL, None).await?;
-    let result = worker.run(&message, TOOL, WRITE_TIMEOUT, 1, |v| validate_bank(v, &units, types)).await;
+    let result = worker.run(&message, TOOL, Patience::Unlimited, 1, |v| validate_bank(v, &units, types)).await;
     worker.close();
     result
 }
