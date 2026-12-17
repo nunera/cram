@@ -1622,6 +1622,18 @@ pub enum Event {
     SheetChanged {
         course_id: Id,
     },
+    /// A form of a unit's notes started, finished or failed being written: refetch `/api/units/:id/notes`.
+    NotesChanged {
+        course_id: Id,
+        unit_id: Id,
+    },
+    /// The agent writing a unit's notes did something: one more line for that form's progress.
+    NotesProgress {
+        course_id: Id,
+        unit_id: Id,
+        form: NotesForm,
+        line: ProgressLine,
+    },
     /// Signed in or out, the account changed, or a sign-in moved on: refetch `/api/account` (and
     /// `/api/auth/status` while one waits).
     AccountChanged,
@@ -3105,6 +3117,10 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         StartCram,
         CramSheet,
         SheetSection,
+        NotesForm,
+        NoteStatus,
+        UnitNote,
+        WriteNotes,
         UnitFlag,
         UnitFlagPatch,
         UnitStruggling,
@@ -3608,4 +3624,62 @@ pub struct PrimingResult {
 pub struct PriorPatch {
     /// `None` clears it back to never-primed.
     pub level: Option<Familiarity>,
+}
+
+// ───────────────────────────── unit notes ─────────────────────────────
+
+/// The three ways a unit's notes are written (`docs/architecture.md` § "Unit notes"). Each is written and stored on
+/// its own, so writing one never touches another.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub enum NotesForm {
+    /// Everything the exam needs, organized: definitions, every method step by step, worked examples, formulas,
+    /// common mistakes.
+    Detailed,
+    /// The short version.
+    Summary,
+    /// The detailed content with worked examples revealed a step at a time and self-check questions.
+    Interactive,
+}
+
+impl NotesForm {
+    pub const ALL: [NotesForm; 3] = [NotesForm::Detailed, NotesForm::Summary, NotesForm::Interactive];
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum NoteStatus {
+    /// Never written.
+    Missing,
+    /// An agent is writing it now; `progress` says what it is doing.
+    Writing,
+    Ready,
+    /// The last write failed (`error`); `body` keeps any notes written before.
+    Failed,
+}
+
+/// One form of a unit's notes (`GET /units/:id/notes` lists all three).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct UnitNote {
+    pub unit_id: Id,
+    pub form: NotesForm,
+    pub status: NoteStatus,
+    /// Markdown + KaTeX, with `:::example` and `:::check` blocks and citations as `[label](source:<id>?page=N)`
+    /// links. The last notes written: kept while a rewrite runs and after one fails; '' when never written.
+    pub body: String,
+    /// Why the last write failed; '' otherwise.
+    pub error: String,
+    /// The writer's lines while it writes, and after it failed (until the server restarts).
+    pub progress: Vec<ProgressLine>,
+    /// When `body` was written.
+    #[specta(type = Option<Num>)]
+    pub updated_at: Option<Ms>,
+}
+
+/// "Write notes" / "Rewrite" (`POST /units/:id/notes`).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteNotes {
+    pub form: NotesForm,
 }

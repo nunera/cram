@@ -9,6 +9,7 @@ pub mod graph;
 pub mod insights;
 pub mod learning;
 pub mod lesson;
+pub mod notes;
 pub mod plan;
 pub mod priming;
 pub mod quiz;

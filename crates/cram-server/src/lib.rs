@@ -14,6 +14,7 @@ mod guard;
 mod hear;
 mod learning;
 mod links;
+mod notes;
 mod ops;
 mod photo;
 mod priming;

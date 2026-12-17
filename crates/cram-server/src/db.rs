@@ -41,6 +41,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/021_card_provenance.sql"),
     include_str!("../migrations/022_learning.sql"),
     include_str!("../migrations/023_learning_sessions.sql"),
+    include_str!("../migrations/024_unit_notes.sql"),
 ];
 
 #[derive(Clone)]
@@ -1758,6 +1759,60 @@ pub fn upsert_sheet_row(c: &Connection, course_id: &str, row: &SheetRow) -> ApiR
          ON CONFLICT(course_id, unit_id) DO UPDATE SET unit_hash = excluded.unit_hash, body = excluded.body, \
          updated_at = excluded.updated_at",
         params![course_id, row.unit_id, row.unit_hash, row.body, row.updated_at],
+    )?;
+    Ok(())
+}
+
+/// A form of a unit's notes as stored.
+#[derive(Debug, Clone)]
+pub struct NoteRow {
+    pub form: NotesForm,
+    pub status: NoteStatus,
+    pub body: String,
+    pub error: String,
+    pub written_at: Option<Ms>,
+}
+
+/// The forms of a unit's notes ever written or being written.
+pub fn unit_notes(c: &Connection, unit_id: &str) -> ApiResult<Vec<NoteRow>> {
+    all(c, "SELECT form, status, body, error, written_at FROM unit_notes WHERE unit_id = ?1", [unit_id], |r| {
+        Ok(NoteRow {
+            form: dec(r.get(0)?)?,
+            status: dec(r.get(1)?)?,
+            body: r.get(2)?,
+            error: r.get(3)?,
+            written_at: r.get(4)?,
+        })
+    })
+}
+
+/// A form's notes are being written: its last body stays, its last error goes.
+pub fn set_note_writing(c: &Connection, unit_id: &str, form: NotesForm) -> ApiResult<()> {
+    c.execute(
+        "INSERT INTO unit_notes (unit_id, form, status) VALUES (?1, ?2, ?3) \
+         ON CONFLICT(unit_id, form) DO UPDATE SET status = excluded.status, error = ''",
+        params![unit_id, enc(&form), enc(&NoteStatus::Writing)],
+    )?;
+    Ok(())
+}
+
+/// The form's new notes, written at `at`.
+pub fn set_note_written(c: &Connection, unit_id: &str, form: NotesForm, body: &str, at: Ms) -> ApiResult<()> {
+    c.execute(
+        "INSERT INTO unit_notes (unit_id, form, status, body, written_at) VALUES (?1, ?2, ?3, ?4, ?5) \
+         ON CONFLICT(unit_id, form) DO UPDATE SET status = excluded.status, body = excluded.body, error = '', \
+         written_at = excluded.written_at",
+        params![unit_id, enc(&form), enc(&NoteStatus::Ready), body, at],
+    )?;
+    Ok(())
+}
+
+/// Writing the form failed for `error`; its last body stays.
+pub fn set_note_failed(c: &Connection, unit_id: &str, form: NotesForm, error: &str) -> ApiResult<()> {
+    c.execute(
+        "INSERT INTO unit_notes (unit_id, form, status, error) VALUES (?1, ?2, ?3, ?4) \
+         ON CONFLICT(unit_id, form) DO UPDATE SET status = excluded.status, error = excluded.error",
+        params![unit_id, enc(&form), enc(&NoteStatus::Failed), error],
     )?;
     Ok(())
 }
