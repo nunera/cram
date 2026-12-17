@@ -656,6 +656,7 @@ fn apply(
             prior: None,
             flag: None,
             struggling: false,
+            level: 1,
             created_at: now,
         };
         db::insert_unit(tx, &unit)?;
@@ -767,6 +768,8 @@ fn apply(
                 shuffle: c.shuffle,
                 instructions: c.instructions.clone(),
                 effort: None,
+                level: None,
+                fixes: None,
             },
             status: QuizStatus::Ready,
             plan: Vec::new(),

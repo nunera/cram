@@ -61,6 +61,7 @@ pub fn unit(id: &str, module: &str, weight: u8, created_at: Ms) -> Unit {
         prior: None,
         flag: None,
         struggling: false,
+        level: 1,
         created_at,
     }
 }

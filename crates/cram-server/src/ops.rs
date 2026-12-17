@@ -241,6 +241,7 @@ impl App {
             prior: None,
             flag: None,
             struggling: false,
+            level: 1,
             created_at: now_ms(),
         };
         let u = unit.clone();

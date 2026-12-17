@@ -41,6 +41,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/021_card_provenance.sql"),
     include_str!("../migrations/022_learning.sql"),
     include_str!("../migrations/023_learning_sessions.sql"),
+    include_str!("../migrations/025_unit_level.sql"),
 ];
 
 #[derive(Clone)]
@@ -201,6 +202,7 @@ fn unit_row(r: &Row) -> rusqlite::Result<Unit> {
         prior: opt_json(r.get("prior_json")?)?,
         flag: r.get::<_, Option<String>>("flag")?.map(dec).transpose()?,
         struggling: r.get("struggling")?,
+        level: r.get("level")?,
         created_at: r.get("created_at")?,
     })
 }

@@ -376,6 +376,7 @@ mod tests {
             prior: None,
             flag: None,
             struggling: false,
+            level: 1,
             created_at: 0,
         }
     }

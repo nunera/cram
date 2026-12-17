@@ -538,6 +538,7 @@ fn bank_validation_needs_every_tier_and_verbatim_objectives() {
         prior: None,
         flag: None,
         struggling: false,
+        level: 1,
         created_at: 0,
     };
     let q = |tier: &str, objective: &str| {

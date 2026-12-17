@@ -84,6 +84,7 @@ pub async fn create(app: &AppRef, input: NewQuickCram, files: Vec<Staged>) -> Ap
         prior: None,
         flag: None,
         struggling: false,
+        level: 1,
         created_at: now,
     };
     match make(app, &course, &unit, sources, files, &topic).await {

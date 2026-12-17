@@ -79,6 +79,8 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/quizzes/{id}/answer", post(answer))
         .route("/quizzes/{id}/reflect", post(reflect))
         .route("/quizzes/{id}/finish", post(finish_quiz))
+        .route("/quizzes/{id}/fix", post(fix_quiz))
+        .route("/units/{id}/quiz-me", post(quiz_me))
         .route("/courses/{id}/plan", get(plan))
         .route("/courses/{id}/overrides", axum::routing::put(overrides))
         .route("/courses/{id}/insights", get(insights))
@@ -624,6 +626,16 @@ async fn answer(State(app): S, Path(id): Path<String>, Json(a): Json<AnswerInput
 
 async fn finish_quiz(State(app): S, Path(id): Path<String>) -> J<Quiz> {
     Ok(Json(workers::finish(&app, id).await?))
+}
+
+/// The Fix your mistakes round of a finished "Quiz me" quiz: its misses asked anew.
+async fn fix_quiz(State(app): S, Path(id): Path<String>) -> J<Quiz> {
+    Ok(Json(workers::fix_round(&app, id).await?))
+}
+
+/// "Quiz me": a short quiz on the unit at its level.
+async fn quiz_me(State(app): S, Path(id): Path<String>) -> J<Quiz> {
+    Ok(Json(workers::quiz_me(&app, id).await?))
 }
 
 // ───────────────────────────── plan and insights ─────────────────────────────

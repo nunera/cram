@@ -327,13 +327,15 @@ impl Drop for Worker {
 
 // ───────────────────────────── quiz writing ─────────────────────────────
 
-fn quiz_title(kind: QuizKind, units: &[&Unit]) -> String {
-    let label = match kind {
-        QuizKind::Checkpoint => "Checkpoint",
-        QuizKind::Pretest => "Pretest",
-        QuizKind::Placement => "Placement",
-        QuizKind::Practice => "Practice",
-        QuizKind::Mock => return "Mock exam".to_owned(),
+fn quiz_title(config: &QuizConfig, units: &[&Unit]) -> String {
+    let label = match (config.kind, config.level) {
+        _ if config.fixes.is_some() => "Fix your mistakes".to_owned(),
+        (_, Some(n)) => format!("Level {n}"),
+        (QuizKind::Checkpoint, None) => "Checkpoint".to_owned(),
+        (QuizKind::Pretest, None) => "Pretest".to_owned(),
+        (QuizKind::Placement, None) => "Placement".to_owned(),
+        (QuizKind::Practice, None) => "Practice".to_owned(),
+        (QuizKind::Mock, None) => return "Mock exam".to_owned(),
     };
     let names: Vec<&str> = units.iter().take(2).map(|u| u.title.as_str()).collect();
     match units.len() {
@@ -346,6 +348,32 @@ fn quiz_title(kind: QuizKind, units: &[&Unit]) -> String {
 /// Validates the config, allocates questions per unit, stores the quiz as Writing and starts its writer.
 pub async fn create_quiz(app: &AppRef, course_id: String, config: QuizConfig) -> ApiResult<Quiz> {
     create(app, course_id, config, false).await
+}
+
+/// "Quiz me" on a unit: a short quiz on it alone at its level (`ladder::config`).
+pub async fn quiz_me(app: &AppRef, unit_id: String) -> ApiResult<Quiz> {
+    let (course, unit) = app
+        .db
+        .call(move |c| {
+            let unit = db::unit(c, &unit_id)?;
+            Ok((db::course(c, &unit.course_id)?, unit))
+        })
+        .await?;
+    create(app, course.id.clone(), ladder::config(&unit, &course), false).await
+}
+
+/// The Fix your mistakes round of a finished "Quiz me" quiz (or of a fix round): one new question per miss.
+pub async fn fix_round(app: &AppRef, quiz_id: String) -> ApiResult<Quiz> {
+    let (course, config) = app
+        .db
+        .call(move |c| {
+            let quiz = db::quiz(c, &quiz_id)?;
+            let course = db::course(c, &quiz.course_id)?;
+            let config = ladder::fix_config(&quiz, &course).map_err(ApiErr::conflict)?;
+            Ok((course, config))
+        })
+        .await?;
+    create(app, course.id, config, false).await
 }
 
 /// The Prove it quiz of a priming session: a Placement quiz over `unit_ids`, 2 questions per unit, no immediate
@@ -401,7 +429,7 @@ async fn create(app: &AppRef, course_id: String, mut config: QuizConfig, prove_i
             let q = Quiz {
                 id: new_id(),
                 course_id: id.clone(),
-                title: if prove_it { "Prove it".to_owned() } else { quiz_title(config.kind, &scope) },
+                title: if prove_it { "Prove it".to_owned() } else { quiz_title(&config, &scope) },
                 config,
                 status: QuizStatus::Writing,
                 plan: Vec::new(),

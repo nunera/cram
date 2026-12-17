@@ -620,6 +620,8 @@ pub fn default_config(kind: QuizKind, unit_ids: Vec<Id>, course: &Course) -> Qui
         shuffle: true,
         instructions: String::new(),
         effort: None,
+        level: None,
+        fixes: None,
     };
     match kind {
         QuizKind::Checkpoint => QuizConfig { ask_confidence: true, ..base },

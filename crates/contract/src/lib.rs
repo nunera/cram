@@ -226,8 +226,16 @@ pub struct Unit {
     /// questions: the plan teaches it earlier and the tutor starts there (local, never shared).
     #[serde(default)]
     pub struggling: bool,
+    /// Where the unit stands on its ladder, 1 (recognition) to 4 (analysis and transfer): "Quiz me" asks at this
+    /// level, and fixing every miss of a quiz at it moves the unit up one (local, never shared).
+    #[serde(default = "first_level")]
+    pub level: u8,
     #[specta(type = Num)]
     pub created_at: Ms,
+}
+
+fn first_level() -> u8 {
+    1
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
@@ -634,6 +642,15 @@ pub struct QuizConfig {
     #[serde(default)]
     #[specta(optional)]
     pub effort: Option<Effort>,
+    /// A "Quiz me" quiz: written at this level of its unit's ladder (1–4), which sets its question kinds and
+    /// difficulty. `None` for every other quiz.
+    #[serde(default)]
+    #[specta(optional)]
+    pub level: Option<u8>,
+    /// A "Fix your mistakes" round: the quiz whose misses it asks again, each as a new question on the same idea.
+    #[serde(default)]
+    #[specta(optional)]
+    pub fixes: Option<Id>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]

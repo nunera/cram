@@ -7,6 +7,7 @@ pub mod figure;
 pub mod fsrs;
 pub mod graph;
 pub mod insights;
+pub mod ladder;
 pub mod learning;
 pub mod lesson;
 pub mod plan;

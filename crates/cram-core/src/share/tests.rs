@@ -161,6 +161,7 @@ impl Local {
                 prior: None,
                 flag: None,
                 struggling: false,
+                level: 1,
                 created_at: NOW,
             });
             self.track(&id, &u.key, unit_hash(u));
@@ -265,6 +266,8 @@ impl Local {
                     shuffle: c.shuffle,
                     instructions: c.instructions.clone(),
                     effort: None,
+                    level: None,
+                    fixes: None,
                 },
                 status: QuizStatus::Ready,
                 plan: Vec::new(),
@@ -403,6 +406,8 @@ fn sharer() -> Local {
             shuffle: false,
             instructions: String::new(),
             effort: None,
+            level: None,
+            fixes: None,
         },
         status: QuizStatus::Done,
         plan: Vec::new(),

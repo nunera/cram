@@ -933,6 +933,7 @@ async fn create_units(ctx: &Ctx, v: Value) -> Result<Outcome, String> {
                     prior: None,
                     flag: None,
                     struggling: false,
+                    level: 1,
                     created_at: now + i64::try_from(i).unwrap_or(0),
                 };
                 db::insert_unit(&tx, &unit)?;
