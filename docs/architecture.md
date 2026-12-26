@@ -458,7 +458,7 @@ encrypts it, which is why its address comes first.
   (`ConnectFirst.svelte`); later it is a sheet (`ui.connect`) behind the banner that shows while the agents are off,
   the palette and Your AI on the profile. The app says "CRAM" or "the agents" everywhere: a learner needn't know omp.
 - **The agent dock** (`components/dock/`, state in `lib/dock.svelte.ts`) on the right: the course's chats and views
-  (Find what you know) as tabs; sizes closed, beside the screen (drag its edge), half and half, and full screen;
+  (Find what you know) as tabs; sizes closed (×), beside the screen (drag its edge), half and half, and full screen;
   remembered per course on this computer. Its Full screen button also asks the browser for real fullscreen (the
   Fullscreen API); leaving it (Esc) puts the dock back beside the screen, any other size leaves it, and a refusal
   keeps the in-page full size. At full screen the sidebar hides and comes back at the left edge, where a faint accent
