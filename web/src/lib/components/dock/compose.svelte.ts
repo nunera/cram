@@ -25,8 +25,6 @@ export abstract class Compose {
 	abstract readonly locked: boolean;
 	/** The agent is at work: what is sent waits for it. */
 	abstract readonly working: boolean;
-	/** Pictures can go in (a new chat takes words first). */
-	abstract readonly takesPictures: boolean;
 	/** The empty box's prompt, when it isn't locked. */
 	abstract readonly hint: string;
 	/** Changes the effort for the next replies (and the next new chat). */
@@ -110,9 +108,8 @@ export abstract class Compose {
 		e.preventDefault();
 		if (this.locked) return;
 		const files = picturesIn(e.dataTransfer.files);
-		if (!files.length) this.pictureError = 'Only pictures can go in a message.';
-		else if (!this.takesPictures) this.pictureError = 'Send your first message, then add pictures.';
-		else void this.addPictures(files);
+		if (files.length) void this.addPictures(files);
+		else this.pictureError = 'Only pictures can go in a message.';
 	}
 
 	/** Something to send: words or a picture, with no picture still being prepared. */

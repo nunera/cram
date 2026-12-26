@@ -156,11 +156,14 @@ export function practice(store: CourseStore, unitId: string | null, difficulty?:
 
 /**
  * "Find what you know" over the whole course (no `unitIds`) or a unit and its branch, in the dock beside the map (half
- * and half, so the map colours itself as the answers come in; expanded, it is full screen). An open session is resumed
- * instead of starting a second one.
+ * and half, so the map colours itself as the answers come in; expanded, it is full screen), wherever it is started: a
+ * unit's notes beside it would give the answers. An open session is resumed instead of starting a second one.
  */
 export async function startPriming(store: CourseStore, unitIds: string[] = [], mode: PrimingMode | null = null): Promise<void> {
-	const open = () => ui.dock.open({ courseId: store.id, view: 'priming', size: ui.dock.at(store.id).size === 'full' ? 'full' : 'half' });
+	const open = () => {
+		ui.dock.open({ courseId: store.id, view: 'priming', size: ui.dock.at(store.id).size === 'full' ? 'full' : 'half' });
+		if (page.url.pathname !== `/c/${store.id}`) void goto(`/c/${store.id}`);
+	};
 	if (isOpen(store.priming.value)) {
 		open();
 		return;

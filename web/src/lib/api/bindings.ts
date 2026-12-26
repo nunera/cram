@@ -1314,6 +1314,11 @@ export type NewChat = {
 	unitIds: string[],
 	/**  Optional first message from the learner. */
 	message: string,
+	/**
+	 *  The passage of the notes the chat is opened on ("Ask tutor"): the chat shows it, and it goes to the agent with
+	 *  the first message.
+	 */
+	excerpt?: string,
 	/**  How much effort the agent puts in; `None` = the course's setting. */
 	effort?: Effort | null,
 };

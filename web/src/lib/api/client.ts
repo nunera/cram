@@ -240,7 +240,8 @@ export interface Api {
 	chats(courseId: string): Promise<Chat[]>;
 	/** Where each chat's lesson plan stands, for the Tutor page. */
 	lessons(courseId: string): Promise<LessonProgress[]>;
-	createChat(body: NewChat): Promise<Chat>;
+	/** `pictures`: of its first message. */
+	createChat(body: NewChat, pictures?: Blob[]): Promise<Chat>;
 	patchChat(id: string, body: ChatPatch): Promise<Chat>;
 	/** Deletes the chat with every branch under it; their agents stop. */
 	deleteChat(id: string): Promise<void>;
@@ -494,6 +495,14 @@ async function download(method: string, path: string, body: unknown, fallback: s
 
 const enc = encodeURIComponent;
 
+/** A message as a form: `body` as its JSON field `name`, the message's pictures as `image` files. */
+function withPictures(name: string, body: unknown, pictures: Blob[]): FormData {
+	const form = new FormData();
+	form.append(name, JSON.stringify(body));
+	pictures.forEach((p, i) => form.append('image', p, `picture-${i + 1}.${p.type.split('/')[1] ?? 'bin'}`));
+	return form;
+}
+
 function sse(onEvent: (e: Event) => void, onState: (s: StreamState) => void): () => void {
 	let source: EventSource | undefined;
 	let timer: number | undefined;
@@ -615,16 +624,11 @@ export const http: Api = {
 	insights: (courseId) => call('GET', `/courses/${enc(courseId)}/insights`),
 	chats: (courseId) => call('GET', `/courses/${enc(courseId)}/chats`),
 	lessons: (courseId) => call('GET', `/courses/${enc(courseId)}/lessons`),
-	createChat: (b) => call('POST', '/chats', b),
+	createChat: (b, pictures = []) => call('POST', '/chats', withPictures('chat', b, pictures)),
 	patchChat: (id, b) => call('PATCH', `/chats/${enc(id)}`, b),
 	deleteChat: (id) => call('DELETE', `/chats/${enc(id)}`),
 	messages: (chatId) => call('GET', `/chats/${enc(chatId)}/messages`),
-	send(chatId, b, pictures = []) {
-		const form = new FormData();
-		form.append('message', JSON.stringify(b));
-		pictures.forEach((p, i) => form.append('image', p, `picture-${i + 1}.${p.type.split('/')[1] ?? 'bin'}`));
-		return call('POST', `/chats/${enc(chatId)}/messages`, form);
-	},
+	send: (chatId, b, pictures = []) => call('POST', `/chats/${enc(chatId)}/messages`, withPictures('message', b, pictures)),
 	justTellMe: (chatId) => call('POST', `/chats/${enc(chatId)}/tell`),
 	chatImageUrl: (chatId, image) => `${BASE}/chats/${enc(chatId)}/images/${enc(image.name)}`,
 	stop: (chatId) => call('POST', `/chats/${enc(chatId)}/stop`),

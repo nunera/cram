@@ -35,7 +35,6 @@ export class ChatSession extends Compose {
 	get effort() {
 		return this.chat.effort;
 	}
-	readonly takesPictures = true;
 
 	res = $derived(this.store.messagesOf(this.chat.id));
 	messages = $derived(this.res.value ?? []);
@@ -105,7 +104,7 @@ export class ChatSession extends Compose {
 	async whyBranch(m: ChatMessage) {
 		const l = m.lesson;
 		if (!l) return;
-		const excerpt = `${l.title}: ${l.explanation}`.slice(0, 600);
+		const excerpt = `${l.title}: ${l.explanation}`;
 		const c = await api.branch(this.chat.id, { messageId: m.id, excerpt, message: 'Why does that work?' });
 		this.store.upsertChat(c);
 		ui.dock.open({ courseId: this.store.id, chatId: c.id });

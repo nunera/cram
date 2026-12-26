@@ -466,9 +466,10 @@ done
             role: ChatRole::Guide,
             unit_ids: vec![],
             message: "What is a limit?".into(),
+            excerpt: String::new(),
             effort: None,
         };
-        let id = chat::create(&app, new).await.expect("chat").id;
+        let id = chat::create(&app, new, vec![]).await.expect("chat").id;
         let turn_over = async || {
             for _ in 0..200 {
                 let id = id.clone();

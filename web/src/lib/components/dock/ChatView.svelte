@@ -14,10 +14,12 @@
 	import Markdown from '#lib/components/Markdown.svelte';
 	import CardEditor from '#lib/components/CardEditor.svelte';
 	import { studies } from '#lib/options.ts';
+	import { passage } from '#lib/passage.ts';
 	import WidgetCard from './WidgetCard.svelte';
 	import LessonCard from './LessonCard.svelte';
 	import LessonPlan from './LessonPlan.svelte';
 	import Composer from './Composer.svelte';
+	import Passage from './Passage.svelte';
 	import MessagePictures from './MessagePictures.svelte';
 	import { ChatSession } from './chat-session.svelte.ts';
 	import StyleChip from './StyleChip.svelte';
@@ -75,16 +77,6 @@
 		}
 		return null;
 	});
-	let excerptOpen = $state(false);
-	let excerptEl = $state<HTMLElement>();
-	let excerptClipped = $state(false);
-	$effect(() => {
-		const el = excerptEl;
-		if (!el) return;
-		const ro = new ResizeObserver(() => (excerptClipped = excerptOpen || el.scrollHeight > el.clientHeight + 1));
-		ro.observe(el);
-		return () => ro.disconnect();
-	});
 	const units = $derived(chat.unitIds.map((id) => store.graph.value?.units.find((u) => u.id === id)).filter((u) => u !== undefined));
 	const tutor = $derived(chat.role === 'tutor');
 	/** the tutor's latest message, when it waits on a question: a plain one ends in "?", an open widget card (lesson steps carry their own choices) */
@@ -126,7 +118,7 @@
 			sel = null;
 			return;
 		}
-		const t = s.toString().trim();
+		const t = passage(s.getRangeAt(0));
 		const a = s.anchorNode?.parentElement?.closest<HTMLElement>('[data-mid]');
 		const b = s.focusNode?.parentElement?.closest<HTMLElement>('[data-mid]');
 		if (!t || !a || a !== b || !scroller.contains(a)) {
@@ -134,7 +126,7 @@
 			return;
 		}
 		const r = s.getRangeAt(0).getBoundingClientRect();
-		sel = { text: t.slice(0, 600), messageId: a.dataset.mid ?? '', x: Math.min(innerWidth - 340, Math.max(8, r.left + r.width / 2 - 165)), y: Math.max(8, r.top - 50) };
+		sel = { text: t, messageId: a.dataset.mid ?? '', x: Math.min(innerWidth - 340, Math.max(8, r.left + r.width / 2 - 165)), y: Math.max(8, r.top - 50) };
 	}
 
 	/** A new chat (a branch of this one at that message) holding the selection, in a new tab; the learner asks first. */
@@ -222,11 +214,9 @@
 				{#if tutor}<span class="mode"><StyleChip {chat} {store} /></span>{/if}
 			</p>
 			{#if chat.excerpt}
-				<blockquote>
-					<div class="excerpt" class:open={excerptOpen} class:clipped={excerptClipped && !excerptOpen} bind:this={excerptEl}><Markdown text={chat.excerpt} /></div>
-					{#if excerptClipped}<button type="button" class="more dx-link" onclick={() => (excerptOpen = !excerptOpen)} aria-expanded={excerptOpen}>{excerptOpen ? 'Show less' : 'Show all'}</button>{/if}
+				<Passage text={chat.excerpt}>
 					{#if parent}<button type="button" class="src dx-link" onclick={() => ui.dock.show(store.id, parent.id)}><CornerUpLeft size={12} aria-hidden="true" /> from {parent.title}</button>{/if}
-				</blockquote>
+				</Passage>
 			{:else if parent}
 				<button type="button" class="src dx-link" onclick={() => ui.dock.show(store.id, parent.id)}><CornerUpLeft size={12} aria-hidden="true" /> from {parent.title}</button>
 			{/if}
@@ -386,37 +376,6 @@
 		gap: 4px;
 		justify-self: start;
 		font-size: 12.5px;
-		font-style: normal;
-	}
-	blockquote {
-		margin: 0;
-		padding: 10px 16px;
-		border-inline-start: 3px solid var(--dx-chat);
-		background: var(--dx-sunk);
-		font-style: italic;
-		color: var(--dx-ink-2);
-		display: grid;
-		gap: 4px;
-	}
-	/* a long passage stays a few lines tall until asked for, so the chat starts near its first message */
-	.excerpt {
-		max-block-size: 4.6lh;
-		overflow: hidden;
-	}
-	.excerpt.clipped {
-		mask-image: linear-gradient(to bottom, #000 55%, transparent);
-	}
-	.excerpt.open {
-		max-block-size: none;
-		mask-image: none;
-	}
-	.excerpt :global(:is(p, ul, ol, h1, h2, h3, h4, pre)) {
-		margin: 0 0 4px;
-		font-size: inherit;
-	}
-	.more {
-		justify-self: start;
-		font-size: 12px;
 		font-style: normal;
 	}
 	.pinned {

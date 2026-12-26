@@ -126,7 +126,8 @@ export function render(src: string, inline = false): string {
 	const hold = (tex: string, display: boolean) => {
 		let html: string;
 		try {
-			html = katex.renderToString(tex, { displayMode: display, throwOnError: false, output: 'html' });
+			// with the TeX it was written in, for a selection to be read back (passage.ts)
+			html = `<span data-tex="${esc(tex.trim())}"${katex.renderToString(tex, { displayMode: display, throwOnError: false, output: 'html' }).slice('<span'.length)}`;
 		} catch {
 			html = esc(tex);
 		}

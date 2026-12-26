@@ -12,6 +12,7 @@
 	 * every theme and the Cat tutor's board just work), regions in the ordered Bayer dither, labels as KaTeX laid over
 	 * the SVG, a crosshair readout of the curves under the pointer, and sliders under it that redraw it as they move.
 	 * A spec that won't draw says why, quietly. `still` draws it at its sliders' starting values, without the sliders.
+	 * It carries its source, for a selection to be read back (passage.ts).
 	 */
 	let { src, still = false }: { src: string; still?: boolean } = $props();
 
@@ -197,7 +198,7 @@
 		</details>
 	</div>
 {:else}
-	<div class="fig">
+	<div class="fig" data-figure={src}>
 		{#if m.title}<p class="title">{@html tex(m.title)}</p>{/if}
 		<div class="plot" bind:clientWidth={width}>
 			{#if box && view && drawing && axes}

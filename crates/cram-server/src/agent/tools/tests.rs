@@ -216,9 +216,10 @@ async fn a_tutor_without_a_unit_attaches_one_of_its_course_only() {
         role: ChatRole::Tutor,
         unit_ids: vec![],
         message: String::new(),
+        excerpt: String::new(),
         effort: None,
     };
-    let chat = super::super::chat::create(&app, new(&course.id)).await.expect("chat");
+    let chat = super::super::chat::create(&app, new(&course.id), vec![]).await.expect("chat");
     let ctx = Ctx { app: Arc::clone(&app), course_id: course.id.clone() };
     let read = |id: String| {
         let app = Arc::clone(&app);
@@ -230,7 +231,7 @@ async fn a_tutor_without_a_unit_attaches_one_of_its_course_only() {
     assert!(!out.ok, "{}", out.text);
     assert!(read(chat.id.clone()).await.unit_ids.is_empty());
     // and a chat of another course can't be linked through this one
-    let theirs = super::super::chat::create(&app, new(&other.id)).await.expect("their chat");
+    let theirs = super::super::chat::create(&app, new(&other.id), vec![]).await.expect("their chat");
     let out = attach_unit(&ctx, &theirs.id, json!({ "unitId": unit.id })).await;
     assert!(!out.ok, "{}", out.text);
     assert!(read(theirs.id.clone()).await.unit_ids.is_empty());
