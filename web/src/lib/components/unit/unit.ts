@@ -1,6 +1,6 @@
-// The unit page's words: where a unit lives, the line under its title, each card's state and the note under recall.
-import type { Card, Unit, UnitState } from '../../api/bindings.ts';
-import { chapterTitle, minutes, pct, until } from '../../format.ts';
+// The unit page's words: where a unit lives, the line under its title and each card's state.
+import type { Card, Unit } from '../../api/bindings.ts';
+import { chapterTitle, minutes, until } from '../../format.ts';
 
 /** A unit's own page. */
 export function unitHref(courseId: string, unitId: string): string {
@@ -24,13 +24,6 @@ export function cardState(c: Card, now = Date.now(), calm = false): string {
 	if (c.memory.phase === 'new') return 'new';
 	if (c.memory.due <= now) return 'ready to review';
 	return `back ${until(c.memory.due, now)}`;
-}
-
-/** Under the recall figure: recall on exam day without review (with an exam), then mastery and the best checkpoint. */
-export function recallNote(st: UnitState | undefined, exam: boolean): string {
-	const atExam = exam && st?.recallAtExam != null ? `On exam day without review: ${pct(st.recallAtExam)}. ` : '';
-	const checkpoint = st?.bestCheckpoint != null ? `best checkpoint ${pct(st.bestCheckpoint)}` : 'no checkpoint yet';
-	return `${atExam}Mastery ${pct(st?.mastery ?? 0)}, ${checkpoint}.`;
 }
 
 /**

@@ -14,7 +14,6 @@ mod folders;
 mod guard;
 mod habits;
 mod hear;
-mod lab;
 mod learning;
 mod levels;
 mod links;

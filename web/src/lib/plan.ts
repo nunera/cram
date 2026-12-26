@@ -1,14 +1,10 @@
 /**
  * The Exam prep page's plan arithmetic: the road's stops (every plan day, after a stop for what was missed or done
- * early) and how they wind, each day's steps by kind, what is left to do today, and the one status line. Counts only,
- * never hours or minutes: the plan has no time budget and spreads what is left over the days left by itself
- * (cram-core::plan).
+ * early) and how they wind, each day's steps by kind, and the exam line. Counts only, never hours or minutes: the plan
+ * has no time budget and spreads what is left over the days left by itself (cram-core::plan).
  */
 import type { Plan, PlanDay, PlanItemKind } from './api/bindings.ts';
 import { daysUntil, shortDate } from './format.ts';
-
-/** Steps still open on a day (rest days hold none). */
-export const left = (d: PlanDay | undefined): number => d?.items.filter((i) => !i.done && i.kind !== 'rest').length ?? 0;
 
 export type Count = { kind: PlanItemKind; n: number; done: number };
 
@@ -45,27 +41,6 @@ export function snake(n: number, per: number): { row: number; col: number }[] {
 		const c = i % per;
 		return { row, col: row % 2 ? per - 1 - c : c };
 	});
-}
-
-const things = (n: number) => (n === 0 ? 'nothing left today' : n === 1 ? '1 thing today' : `${n} things today`);
-const units = (n: number) => (n === 1 ? '1 unit' : `${n} units`);
-
-/** The plan's one status line. */
-export function status(p: Plan, examPassed: boolean, calm = false): { tone: 'ok' | 'ahead' | 'behind' | 'done'; text: string } {
-	const today = things(left(p.days[0]));
-	switch (p.pace.kind) {
-		case 'onTrack':
-			return { tone: 'ok', text: `On track · ${today}` };
-		case 'ahead':
-			return { tone: 'ahead', text: `Ahead by ${units(p.pace.units)}, the rest moved up · ${today}` };
-		case 'behind':
-			// Calm mode: the same fact, neither scolding nor in the warning colour
-			return calm
-				? { tone: 'ok', text: `${units(p.pace.units)} carried into the days left · ${today}` }
-				: { tone: 'behind', text: `Behind by ${units(p.pace.units)}, already moved into the days left · ${today}` };
-		case 'done':
-			return { tone: 'done', text: examPassed ? 'The exam is over · reviews keep it fresh' : `Everything is learned · ${today}` };
-	}
 }
 
 /** "Final exam on Feb 1, in 47 days", "No exam date"; in Calm mode no countdown: "Final exam on Feb 1". */

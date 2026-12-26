@@ -1,27 +1,9 @@
 /**
- * The Exam prep page's readiness arithmetic: the gauge's ticks (one per unit on the exam, by band) and the chapters
- * that open down to units and objectives. Bands come from cram-core's readiness (`Readiness.units`); an objective's
- * comes from its graded quiz answers (`Insights.weakObjectives`, every scored objective), by the same rule as a unit's.
+ * Readiness arithmetic: an objective's band, and the chapters that open down to units and objectives. Bands come from
+ * cram-core's readiness (`Readiness.units`); an objective's comes from its graded quiz answers
+ * (`Insights.weakObjectives`, every scored objective), by the same rule as a unit's.
  */
-import type { Readiness, ReadinessBand, Unit, UnitReadiness, WeakObjective } from './api/bindings.ts';
-
-/** Strong first, then shaky, then not started: the gauge fills from the left. */
-const ORDER: Record<ReadinessBand, number> = { strong: 0, shaky: 1, notStarted: 2 };
-
-/** One tick per unit on the exam, by band (map order within one), at its angle on a half dial: -90° left, 90° right. */
-export function ticks(r: Readiness): { unitId: string; band: ReadinessBand; angle: number }[] {
-	const n = r.units.length;
-	return r.units
-		.map((u, i) => ({ u, i }))
-		.sort((a, b) => ORDER[a.u.band] - ORDER[b.u.band] || a.i - b.i)
-		.map(({ u }, k) => ({ unitId: u.unitId, band: u.band, angle: -90 + (180 * (k + 0.5)) / n }));
-}
-
-export function bandCounts(units: UnitReadiness[]): Record<ReadinessBand, number> {
-	const out: Record<ReadinessBand, number> = { strong: 0, shaky: 0, notStarted: 0 };
-	for (const u of units) out[u.band]++;
-	return out;
-}
+import type { Readiness, ReadinessBand, Unit, WeakObjective } from './api/bindings.ts';
 
 /** cram-core readiness: strong from 80% on at least three pieces of evidence. */
 const STRONG = 0.8;

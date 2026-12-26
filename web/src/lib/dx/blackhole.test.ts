@@ -240,7 +240,7 @@ test('at the strong level he picked, the haze spreads well past the disk, wider 
 	assert.ok(across > 2.2 * e.w, `it reaches ${(across / e.w).toFixed(1)} of the disk's extent across`);
 	assert.ok(up > 2.5 * e.h, `it reaches ${(up / e.h).toFixed(1)} of the disk's extent up`);
 	assert.ok(across > up, 'wider across than up');
-	// the strong haze, not the medium the lab offered beside it
+	// the strong haze, not a medium one
 	const medium = paintBlackHole(Rs, DUSK, 0, undefined, 1);
 	let m = 0;
 	for (let p = 0; p < medium.d.length; p += 4) if (haze(medium.d, p)) m++;
@@ -332,7 +332,7 @@ test('the lensed far side arches unbroken over the shadow, with a thinner arc un
 	const Rs = 21;
 	const f = paintBlackHole(Rs, DUSK, 0);
 	// every way out from the centre across the top meets the halo, outside the photon ring, if sparsely through the
-	// air on the side going away (the disk dithers thinner since it sank into the sky's haze, his pick in the lab)
+	// air on the side going away (the disk dithers thinner since it sank into the sky's haze)
 	for (let k = 20; k <= 160; k++) {
 		const a = (k * Math.PI) / 180;
 		let on = 0;

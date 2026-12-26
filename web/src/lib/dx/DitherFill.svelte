@@ -7,7 +7,7 @@
 	 * An ordered-dither field filling its positioned parent: dense where `ramp` points, thinning away from it.
 	 * `colors` sweeps left to right. `lift` (0–1) raises the density, eased, for hover and press.
 	 */
-	type Ramp = 'up' | 'down' | 'left' | 'right' | 'center' | 'flat';
+	type Ramp = 'up' | 'left' | 'right' | 'center' | 'flat';
 	let {
 		ramp = 'up',
 		from = 0,
@@ -16,8 +16,7 @@
 		cell = 3,
 		fill = 0.72,
 		colors,
-		opacity = 1,
-		round = false
+		opacity = 1
 	}: {
 		ramp?: Ramp;
 		from?: number;
@@ -29,7 +28,6 @@
 		fill?: number;
 		colors?: readonly string[];
 		opacity?: number;
-		round?: boolean;
 	} = $props();
 	/** with no `colors`: the accent here (a course pane's own look on Home, else the app's) */
 	const accent = accentHere();
@@ -73,8 +71,6 @@
 		switch (r) {
 			case 'up':
 				return v;
-			case 'down':
-				return 1 - v;
 			case 'left':
 				return 1 - u;
 			case 'right':
@@ -133,13 +129,7 @@
 				const d = from + (to - from) * base + k * (1 - base * 0.5) * 0.6;
 				const t = tiny ? grain(x, y) : threshold(x, y);
 				if (d <= t) continue;
-				const px = x * pitch + ((pitch - dot) >> 1);
-				const py = y * pitch + ((pitch - dot) >> 1);
-				if (round) {
-					g.beginPath();
-					g.arc(px + dot / 2, py + dot / 2, dot / 2, 0, Math.PI * 2);
-					g.fill();
-				} else g.fillRect(px, py, dot, dot);
+				g.fillRect(x * pitch + ((pitch - dot) >> 1), y * pitch + ((pitch - dot) >> 1), dot, dot);
 			}
 		untrack(() => paint(c, colors ?? [accent()]));
 	});

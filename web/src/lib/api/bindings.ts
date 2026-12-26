@@ -1053,49 +1053,6 @@ export type KeptSuggestion = {
 	until: number,
 };
 
-/**  One question's answer in the design lab. */
-export type LabAnswer = {
-	/**  The picked option ids ("A", "C"); several mean "a mix of these". */
-	picked: string[],
-	/**  Anything the learner added in words. */
-	note: string,
-	/**  "None of these, show me more". */
-	more: boolean,
-	/**  When this answer last changed. */
-	at: number,
-	/**
-	 *  The learner's comments: pins dropped on an option's mock or explanation, and one line per option. Answers saved
-	 *  before comments existed read as none.
-	 */
-	comments?: LabComment[],
-};
-
-/**  One comment in the design lab. A pin has `option`, `x` and `y`; a comment on a whole option has `option` only. */
-export type LabComment = {
-	/**  The option id it is about ("B"); `None` for the question as a whole. */
-	option: string | null,
-	/**  Where the pin sits across the option's preview (its explanation when it has no preview): 0 left, 1 right. */
-	x: number | null,
-	/**  Where the pin sits down that box: 0 top, 1 bottom. */
-	y: number | null,
-	text: string,
-	/**  When it was written or last edited. */
-	at: number,
-};
-
-/**
- *  Everything answered in the design lab (`GET`/`PUT /lab/responses`), kept as one JSON document at
- *  `<data>/design-lab/responses.json` for the coding agent to read.
- */
-export type LabResponses = {
-	/**  When the server last stored it; 0 before the first save. The server sets it on every `PUT`. */
-	updatedAt: number,
-	/**  The learner pressed "I'm done": every answer is ready to read. */
-	done: boolean,
-	/**  Keyed `"<section id>/<question id>"`. */
-	answers: { [key in string]: LabAnswer },
-};
-
 /**
  *  `GET /api/learning/catalog`: the recipes, chat styles and comfort settings (the one copy; the web never
  *  hard-codes them).

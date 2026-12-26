@@ -31,8 +31,7 @@
  * slow, and the nearer stars drift in front of it (Sky.svelte lays its canvas under theirs). Its glow bleeds into a
  * haze (`GLOW`): faint see-through dots in the Milky Way's own dither and the disk's colours, cooling outward, densest
  * round the hole and fading smoothly to nothing (`hazeDensity`), its wisps turning slowly with the disk. Zachary picked
- * it in the design lab (`hole/glow` C, Nebula haze, at `hole/haze` C, Strong): "i watn teh glow to be kinda from teh
- * background not look like its on top".
+ * it, strong: "i watn teh glow to be kinda from teh background not look like its on top".
  */
 import { grain, noise, saturnExtent, saturnRadius } from './saturn.ts';
 import { SKY_SEED, type LookColours, type Rgb } from './sky.ts';
@@ -301,8 +300,7 @@ function diskGlow(r: number, seed: number): number {
 /**
  * Everything about a black hole whose shadow is `Rs` dots across that holds still while its disk turns, worked out
  * once: the frame, what each dot sees, the disk's cells with their streaks and dither thresholds, and the haze round
- * it, drawn `haze` strong (the design lab shows the other strengths he was offered). `paint` puts it as it is `ms`
- * into its turn into `out`, `w` × `h` dots.
+ * it, drawn `haze` strong. `paint` puts it as it is `ms` into its turn into `out`, `w` × `h` dots.
  */
 export function blackHoleModel(Rs: number, c: LookColours, seed = SKY_SEED, haze: number = GLOW.strength): BlackHoleModel {
 	const e = blackHoleReach(Rs);

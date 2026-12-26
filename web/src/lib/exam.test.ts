@@ -1,10 +1,9 @@
-// node --test: the Exam prep page's readiness gauge and chapters (exam.ts): one tick per unit on the exam, ordered by
-// band; chapters from units' modules with their exam-weighted standing; objectives with their quiz evidence or no
-// state at all
+// node --test: readiness by chapter and objective (exam.ts): chapters from units' modules with their exam-weighted
+// standing; objectives with their quiz evidence or no state at all
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Readiness, ReadinessBand, Unit, UnitReadiness, WeakObjective } from './api/bindings.ts';
-import { bandCounts, chapters, objectiveBand, ticks } from './exam.ts';
+import { chapters, objectiveBand } from './exam.ts';
 
 const ready = (units: UnitReadiness[]): Readiness => ({ ready: 0, unitsTotal: units.length, unitsStrong: units.filter((u) => u.band === 'strong').length, units });
 const ur = (unitId: string, band: ReadinessBand, score = 0): UnitReadiness => ({ unitId, band, score });
@@ -24,30 +23,6 @@ const unit = (id: string, module: string, weight = 1, objectives: string[] = [])
 	startedAt: null,
 	prior: null,
 	createdAt: 0
-});
-const BANDS: ReadinessBand[] = ['notStarted', 'shaky', 'strong'];
-
-test('the gauge has one tick per unit on the exam, strong first, then shaky, then not started', () => {
-	const r = ready([ur('a', 'notStarted'), ur('b', 'strong'), ur('c', 'shaky'), ur('d', 'strong'), ur('e', 'notStarted')]);
-	const t = ticks(r);
-	assert.deepEqual(
-		t.map((x) => x.unitId),
-		['b', 'd', 'c', 'a', 'e'],
-		'map order within a band'
-	);
-	assert.deepEqual(bandCounts(r.units), { strong: 2, shaky: 1, notStarted: 2 });
-});
-
-test('ticks spread evenly over the half dial and stay inside it for 16, 30 and 44 units', () => {
-	for (const n of [1, 16, 30, 44]) {
-		const t = ticks(ready(Array.from({ length: n }, (_, i) => ur(`u${i}`, BANDS[i % 3]))));
-		assert.equal(t.length, n);
-		assert.ok(t.every((x) => x.angle > -90 && x.angle < 90), `${n}: inside the dial`);
-		// symmetric about the top, evenly stepped
-		assert.ok(Math.abs(t[0].angle + t[n - 1].angle) < 1e-9, `${n}: symmetric`);
-		for (let i = 1; i < n; i++) assert.ok(Math.abs(t[i].angle - t[i - 1].angle - 180 / n) < 1e-9);
-	}
-	assert.deepEqual(ticks(ready([])), []);
 });
 
 test('chapters follow the map order of their modules and hold only units readiness has', () => {

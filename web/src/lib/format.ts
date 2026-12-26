@@ -29,7 +29,6 @@ export function daysUntil(ms: number, now = Date.now()): number {
 	return Math.round((startOfToday(ms) - startOfToday(now)) / DAY);
 }
 
-export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
 export const WEEKDAYS_LONG = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'] as const;
 
 const dateFmt = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
@@ -92,20 +91,6 @@ export function pct(x: number): string {
 /** A chapter's name without the textbook sections it came from: `3. Derivatives (§2.7-3.6)` → `3. Derivatives`. */
 export function chapterTitle(title: string): string {
 	return title.replace(/\s*\(§[^)]*\)\s*$/, '').trim() || title.trim();
-}
-
-export function capital(s: string): string {
-	return s.charAt(0).toUpperCase() + s.slice(1);
-}
-
-/** Recall probability in words, calm: never alarm language. */
-export function recallWords(r: number | null | undefined): string {
-	if (r === null || r === undefined) return 'not reviewed yet';
-	if (r >= 0.93) return 'solid';
-	if (r >= 0.85) return 'holding';
-	if (r >= 0.7) return 'slipping a little';
-	if (r >= 0.5) return 'fading';
-	return 'mostly forgotten';
 }
 
 export function bytes(n: number): string {

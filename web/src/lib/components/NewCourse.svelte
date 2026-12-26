@@ -22,7 +22,7 @@
 	import { Draft } from './newcourse/draft.svelte.ts';
 
 	/**
-	 * New course, one question per screen (q9 B) with progress dots and Back / Next: tell omp about it (voice or
+	 * New course, one question per screen with progress dots and Back / Next: tell omp about it (voice or
 	 * typing), the name, the material, the exam, videos and pace, then check and Build with omp. Build makes the
 	 * course, sends the material, starts the builder and opens its quiet full-screen view (`/c/<id>/building`).
 	 * `embedded` is Home's first run; otherwise it sits in the New course sheet and `onclose` closes it.
@@ -192,7 +192,7 @@
 				Back
 			</Button>
 		{:else if step === 0 && tellCanTalk}
-			<!-- q23 A: the way to type sits where Back would be; the sheet's own close cancels -->
+			<!-- the way to type sits where Back would be; the sheet's own close cancels -->
 			<Button variant="quiet" size="lg" onclick={() => (tellTyping = !tellTyping)} aria-label={tellTyping ? 'Talk instead' : 'Type instead'}>
 				{#snippet icon()}{#if tellTyping}<Mic />{:else}<Keyboard />{/if}{/snippet}
 				<span class="say">{tellTyping ? 'Talk instead' : 'Type instead'}</span>

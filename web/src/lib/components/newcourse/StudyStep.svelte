@@ -5,7 +5,7 @@
 	import { MIX, type Draft } from './draft.svelte.ts';
 
 	/**
-	 * Step 5 (q11 A): one pane of settings rows, each a name, a one-line hint and its control. Videos: a switch and
+	 * Step 5: one pane of settings rows, each a name, a one-line hint and its control. Videos: a switch and
 	 * the length (picking a length turns them on); they start off, because finding them searches the web and makes
 	 * the build longer. Quiz mix: the kinds of cards the builder writes. Flashcards and Pretest: the course's study
 	 * options (Settings → How you study), on unless turned off here. The exam date has its own step before this one.
