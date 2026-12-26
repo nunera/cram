@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
+	import ArrowDown from '@lucide/svelte/icons/arrow-down';
 	import Wrench from '@lucide/svelte/icons/wrench';
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import GitBranch from '@lucide/svelte/icons/git-branch';
@@ -48,8 +49,8 @@
 	 * One chat in a dock tab, as a centred reading column with the input pinned at the foot: agent text unboxed, the
 	 * learner's in a bubble of the chat colour, tool activity as single muted lines, inline questions as cards, lesson
 	 * steps as cards under the lesson plan pinned on top, streaming text with a loader, Stop. The newest question, while
-	 * it waits for an answer, sits pinned just above the box (`pin.ts`) and goes back in its place once answered or
-	 * superseded; a tall one scrolls inside its capped height. Selecting text in a
+	 * it waits for an answer, ends the chat, just above the box (`pin.ts`), and goes back in its place once answered or
+	 * superseded; scrolled up to read, Back to the question returns to it. Selecting text in a
 	 * message offers "New chat from this" (a branch at that message holding the passage, opened in a new tab with the
 	 * cursor in its box; nothing runs until the learner asks), "Quote" (into this chat's input) and "Make a card".
 	 * The role chip on top is a button: before the first message it switches the role (and units attach and detach
@@ -90,14 +91,35 @@
 
 	let scroller = $state<HTMLElement>();
 	let composer = $state<HTMLTextAreaElement>();
-	let pinned = $state(true);
+	/** the open question, at the end of the chat */
+	let waiting = $state<HTMLElement>();
+	/** the lesson plan, which stays over the top of the chat; scrolling up to read folds it to its line */
+	let planOpen = $state(false);
+	let planHeight = $state(0);
+	/** at the end of the chat, or with the question waiting there still in view; not once the learner scrolled up to read */
+	let atEnd = $state(true);
 
-	// keep to the bottom while new words arrive, unless the learner scrolled up to read
+	let lastTop = 0;
+
+	/** To the end; to the start of the question waiting there when it is taller than the chat. */
+	function toEnd() {
+		if (!scroller) return;
+		if (waiting) scroller.scrollTop += waiting.getBoundingClientRect().top - scroller.getBoundingClientRect().top - planHeight - 8;
+		else scroller.scrollTop = scroller.scrollHeight;
+	}
+	function scrolled() {
+		if (!scroller) return;
+		const below = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+		atEnd = below < Math.max(40, (waiting?.offsetHeight ?? 0) - 60);
+		if (scroller.scrollTop < lastTop) planOpen = false;
+		lastTop = scroller.scrollTop;
+	}
+	// keep to the end while new words arrive, unless the learner scrolled up to read
 	$effect(() => {
 		void session.messages.length;
 		void session.streaming.map((m) => m.text.length).join();
-		const el = scroller;
-		if (el && pinned) requestAnimationFrame(() => requestAnimationFrame(() => (el.scrollTop = el.scrollHeight)));
+		void pin;
+		if (untrack(() => atEnd)) requestAnimationFrame(() => requestAnimationFrame(toEnd));
 	});
 	// "New chat from this", `/` and anything opened with `focus`: the cursor goes in this chat's box
 	$effect(() => {
@@ -195,7 +217,7 @@
 	<div
 		class="log"
 		bind:this={scroller}
-		onscroll={() => scroller && (pinned = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40)}
+		onscroll={scrolled}
 		onpointerup={() => setTimeout(readSelection, 0)}
 		onkeyup={(e) => e.shiftKey && readSelection()}
 		role="log"
@@ -221,7 +243,7 @@
 				<button type="button" class="src dx-link" onclick={() => ui.dock.show(store.id, parent.id)}><CornerUpLeft size={12} aria-hidden="true" /> from {parent.title}</button>
 			{/if}
 		</header>
-		{#if session.outline}<div class="pinned"><LessonPlan outline={session.outline} /></div>{/if}
+		{#if session.outline}<div class="pinned" bind:offsetHeight={planHeight}><LessonPlan outline={session.outline} bind:open={planOpen} /></div>{/if}
 
 		{#if session.res.error && !session.res.value}
 			<div class="dx-error" role="alert"><span>Couldn’t load this chat: {session.res.error}</span><button type="button" class="dx-link" onclick={() => session.res.load()}>Try again</button></div>
@@ -288,10 +310,11 @@
 				</div>
 			</section>
 		{/if}
+		{#if pin?.widget}<div class="pin" bind:this={waiting} aria-label="Waiting for your answer" role="region">{@render question(pin.widget)}</div>{/if}
 	</div>
 
-	{#if pin?.widget}<div class="pin" aria-label="Waiting for your answer" role="region">{@render question(pin.widget)}</div>{/if}
-	<Composer {session} bind:el={composer} onsent={() => (pinned = true)} />
+	{#if pin?.widget && !atEnd}<button type="button" class="back dx-dith" onclick={toEnd}><ArrowDown size={14} aria-hidden="true" /> Back to the question</button>{/if}
+	<Composer {session} bind:el={composer} onsent={() => (atEnd = true)} />
 </section>
 
 {#if sel}
@@ -325,23 +348,35 @@
 		/* a wide column: text and tables use most of a full-screen dock; side padding grows past it */
 		--side: max(16px, calc((100% - var(--col)) / 2));
 		display: grid;
-		/* the log, the open question pinned over the box (at most 60% of the chat), the box */
-		grid-template-rows: minmax(0, 1fr) fit-content(60%) auto;
+		grid-template-rows: minmax(0, 1fr) auto;
 		grid-template-columns: minmax(0, 1fr);
 		min-block-size: 0;
 		block-size: 100%;
-	}
-	.pin {
-		min-block-size: 0;
-		overflow: auto;
-		overscroll-behavior: contain;
-		padding: 8px var(--side) 0;
 	}
 	.pin > :global(*) {
 		margin: 0;
 		background: var(--dx-pane-2);
 	}
+	/* over the foot of the log */
+	.back {
+		grid-area: 1 / 1;
+		place-self: end center;
+		z-index: 2;
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		block-size: 32px;
+		margin-block-end: 10px;
+		padding: 0 12px;
+		border: 1px solid var(--dx-line-3);
+		border-radius: var(--dx-r);
+		background-color: var(--dx-pane-2);
+		color: var(--dx-ink);
+		font: 400 12px / 1 var(--dx-mono);
+		cursor: pointer;
+	}
 	.log {
+		grid-area: 1 / 1;
 		overflow: auto;
 		padding: var(--top) var(--side) 12px;
 		display: flex;

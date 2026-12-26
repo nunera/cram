@@ -7,11 +7,9 @@
 
 	/**
 	 * The tutor's lesson plan (`set_outline`), pinned over the chat: where you are and about how long is left; opens
-	 * to every step with its goal, done ones checked.
+	 * to every step with its goal, done ones checked, in at most a third of the window so the chat still reads under it.
 	 */
-	let { outline }: { outline: LessonOutline } = $props();
-
-	let open = $state(false);
+	let { outline, open = $bindable(false) }: { outline: LessonOutline; open?: boolean } = $props();
 	const total = $derived(outline.steps.length);
 	const done = $derived(outline.current >= total);
 	const here = $derived(done ? undefined : outline.steps[outline.current]);
@@ -86,6 +84,8 @@
 		white-space: nowrap;
 	}
 	ol {
+		max-block-size: 33vh;
+		overflow: auto;
 		display: grid;
 		gap: 2px;
 		margin: 0;
