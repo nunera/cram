@@ -9,10 +9,9 @@
 	let {
 		value,
 		mark,
-		color,
 		height = 8,
 		label
-	}: { value: number; mark?: number; color?: string; height?: number; label: string } = $props();
+	}: { value: number; mark?: number; height?: number; label: string } = $props();
 
 	const v = $derived(Math.max(0, Math.min(1, value)));
 	/** the accent here: a course pane's own look on Home, else the app's */
@@ -21,7 +20,7 @@
 
 <div class="meter" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(v * 100)} style:height={`${height}px`}>
 	<div class="fill" style:inline-size={`${v * 100}%`}>
-		<DitherFill ramp="left" from={0.55} to={1} cell={2} colors={[color ?? accent()]} />
+		<DitherFill ramp="left" from={0.55} to={1} cell={2} colors={[accent()]} />
 	</div>
 	{#if mark !== undefined}<span class="mark" style:inset-inline-start={`${Math.max(0, Math.min(1, mark)) * 100}%`}></span>{/if}
 </div>

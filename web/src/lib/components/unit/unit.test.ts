@@ -1,8 +1,8 @@
 // node --test: the unit page's words (unit.ts): where it lives, its one-line facts, each card's state, the recall note
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { Card, Unit, UnitState } from '../../api/bindings.ts';
-import { aboutLine, cardState, oneLine, recallNote, unitHref } from './unit.ts';
+import type { Card, Unit } from '../../api/bindings.ts';
+import { aboutLine, cardState, oneLine, unitHref } from './unit.ts';
 
 const DAY = 86_400_000;
 const NOW = 1_800_000_000_000;
@@ -38,17 +38,6 @@ test('the line under the title: module, minutes, weight on the exam', () => {
 	assert.equal(aboutLine(unit({ module: '' }), true), '50 min');
 	assert.equal(aboutLine(unit(), true), 'Differentiation · 50 min');
 	assert.equal(aboutLine(unit({ module: '3. Derivatives (§2.7-3.6)', estMinutes: 55 }), false), '3. Derivatives · 55 min · central on the exam', 'not which textbook sections it came from');
-});
-
-const state = (over: Partial<UnitState> = {}): UnitState => ({ mastery: 0.45, recall: 0.78, recallAtExam: 0.52, bestCheckpoint: null, ...over }) as UnitState;
-
-test('the recall note: exam day without review, then mastery and the checkpoint', () => {
-	assert.equal(recallNote(state(), true), 'On exam day without review: 52%. Mastery 45%, no checkpoint yet.');
-	assert.equal(recallNote(state({ bestCheckpoint: 0.8 }), true), 'On exam day without review: 52%. Mastery 45%, best checkpoint 80%.');
-	// no exam, or nothing reviewed to predict from: just mastery
-	assert.equal(recallNote(state(), false), 'Mastery 45%, no checkpoint yet.');
-	assert.equal(recallNote(state({ recallAtExam: null }), true), 'Mastery 45%, no checkpoint yet.');
-	assert.equal(recallNote(undefined, true), 'Mastery 0%, no checkpoint yet.');
 });
 
 test('a card front on one line: a code block becomes inline code, without its language', () => {

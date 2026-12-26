@@ -2085,59 +2085,6 @@ pub struct BuildInfo {
     pub build: String,
 }
 
-// ───────────────────────────── design lab ─────────────────────────────
-
-/// Everything answered in the design lab (`GET`/`PUT /lab/responses`), kept as one JSON document at
-/// `<data>/design-lab/responses.json` for the coding agent to read.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct LabResponses {
-    /// When the server last stored it; 0 before the first save. The server sets it on every `PUT`.
-    #[specta(type = Num)]
-    pub updated_at: Ms,
-    /// The learner pressed "I'm done": every answer is ready to read.
-    pub done: bool,
-    /// Keyed `"<section id>/<question id>"`.
-    pub answers: std::collections::BTreeMap<String, LabAnswer>,
-}
-
-/// One question's answer in the design lab.
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct LabAnswer {
-    /// The picked option ids ("A", "C"); several mean "a mix of these".
-    pub picked: Vec<String>,
-    /// Anything the learner added in words.
-    pub note: String,
-    /// "None of these, show me more".
-    pub more: bool,
-    /// When this answer last changed.
-    #[specta(type = Num)]
-    pub at: Ms,
-    /// The learner's comments: pins dropped on an option's mock or explanation, and one line per option. Answers saved
-    /// before comments existed read as none.
-    #[serde(default)]
-    pub comments: Vec<LabComment>,
-}
-
-/// One comment in the design lab. A pin has `option`, `x` and `y`; a comment on a whole option has `option` only.
-#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct LabComment {
-    /// The option id it is about ("B"); `None` for the question as a whole.
-    pub option: Option<String>,
-    /// Where the pin sits across the option's preview (its explanation when it has no preview): 0 left, 1 right.
-    #[specta(type = Option<Num>)]
-    pub x: Option<f64>,
-    /// Where the pin sits down that box: 0 top, 1 bottom.
-    #[specta(type = Option<Num>)]
-    pub y: Option<f64>,
-    pub text: String,
-    /// When it was written or last edited.
-    #[specta(type = Num)]
-    pub at: Ms,
-}
-
 // ───────────────────────────── sharing ─────────────────────────────
 
 /// What goes into a shared course. Progress (card memory, reviews, quiz attempts, mastery) never does.
@@ -2987,9 +2934,6 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         AgentSignIn,
         AgentKey,
         BuildInfo,
-        LabResponses,
-        LabAnswer,
-        LabComment,
         ShareOptions,
         CourseOrigin,
         ShareInfo,

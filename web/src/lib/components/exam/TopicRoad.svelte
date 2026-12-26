@@ -15,18 +15,13 @@
 	 * The exam as a road of topics: every unit in course order, a checkpoint closing each chapter, each stop in its
 	 * readiness band (solid strong, dotted shaky, outline not started), the road solid out of every started stop, you on the unit the plan is on now. Every stop is
 	 * a button; picking one opens its actions below the road. Arrow keys walk the road, Esc closes the panel.
-	 * The rest of the props set its size and shape; left out, it is at its smallest, as many stops to a row as fit.
+	 * The rest of the props set its size; left out, it is at its smallest. As many stops go to a row as fit.
 	 */
 	let {
 		store,
 		stopSize = 28,
 		labelSize = 12,
-		rowGap = 46,
-		per: perRow,
-		climb = false,
-		districts = false,
-		panel = true,
-		picked = $bindable(-1)
+		rowGap = 46
 	}: {
 		store: CourseStore;
 		/** a stop's side, px */
@@ -35,17 +30,9 @@
 		labelSize?: number;
 		/** room from a two-line name down to the next row's chapter title or you marker, px */
 		rowGap?: number;
-		/** stops to a row (default: as many as fit); 1 runs the road straight down with each name beside its stop */
-		per?: number;
-		/** the rows run bottom to top, the last stop at the top */
-		climb?: boolean;
-		/** each chapter starts a row of its own, on a band of its own */
-		districts?: boolean;
-		/** picking a stop opens its actions below the road; off, the caller shows what it likes for `picked` */
-		panel?: boolean;
-		/** the picked stop's index, -1 for none */
-		picked?: number;
 	} = $props();
+	/** the picked stop's index, -1 for none */
+	let picked = $state(-1);
 	const g = $derived(store.graph.value!);
 
 	const bands = $derived(new Map(g.readiness.units.map((u) => [u.unitId, u.band])));
@@ -54,67 +41,41 @@
 	const all = $derived(road.stops);
 	const you = $derived(road.you);
 
-	/** one stop on a line: the road straight down, each name beside its stop */
-	const line = $derived(perRow === 1);
 	/** a stop's slot across, the room its name wraps in (112 at the smallest size) */
-	const slotW = $derived(line ? 640 : Math.max(112, Math.round(labelSize * 9.3), stopSize + 48));
-	const PAD = $derived(line ? stopSize / 2 + 4 : slotW / 2);
+	const slotW = $derived(Math.max(112, Math.round(labelSize * 9.3), stopSize + 48));
+	const PAD = $derived(slotW / 2);
 	/** a row holds the stop, two lines of name under it, 28 above it for a chapter title or the you marker, then the gap */
-	const ROW = $derived(line ? stopSize + 50 : stopSize + labelSize * 2.5 + 28 + rowGap + (districts ? 28 : 0));
+	const ROW = $derived(stopSize + labelSize * 2.5 + 28 + rowGap);
 	const TOP = $derived(44 + (stopSize - 28) / 2);
 	let width = $state(1000);
-	const per = $derived(perRow ?? Math.max(2, Math.min(9, Math.floor((width - 2 * PAD) / (slotW + 28)) + 1)));
+	const per = $derived(Math.max(2, Math.min(9, Math.floor((width - 2 * PAD) / (slotW + 28)) + 1)));
 	const firstOfChapter = (i: number) => i === 0 || all[i - 1].kind === 'checkpoint';
-	/** left to right, then right to left; with `districts` each chapter opens a new row */
-	const slots = $derived.by(() => {
-		if (!districts) return rows(all.length, per);
-		let row = -1;
-		let at = per;
-		return all.map((_, i) => {
-			if (firstOfChapter(i) || at === per) {
-				row++;
-				at = 0;
-			}
-			const col = row % 2 ? per - 1 - at : at;
-			at++;
-			return { row, col };
-		});
-	});
+	/** left to right, then right to left */
+	const slots = $derived(rows(all.length, per));
 	const lastRow = $derived(slots.length ? slots[slots.length - 1].row : 0);
 	/** room between two stops in a row, which a chapter label may not overrun into the next stop's you marker */
-	const gap = $derived(line ? slotW : (width - 2 * PAD) / (per - 1));
-	const x = (col: number) => (line ? PAD : PAD + (col * (width - 2 * PAD)) / (per - 1));
-	const y = (row: number) => TOP + (climb ? lastRow - row : row) * ROW;
+	const gap = $derived((width - 2 * PAD) / (per - 1));
+	const x = (col: number) => PAD + col * gap;
+	const y = (row: number) => TOP + row * ROW;
 	const height = $derived(TOP + lastRow * ROW + 70 + (stopSize - 28) / 2 + (labelSize - 12) * 2.5);
 
 	/**
 	 * The road from stop `i` to `i + 1`: straight along a row, else on to the row's end, a half circle round it into
-	 * the next row, and along to the stop (a row cut short by a chapter ends early).
+	 * the next row, and along to the stop.
 	 */
 	function seg(i: number): string {
 		const p = slots[i];
 		const c = slots[i + 1];
 		const d = `M ${x(p.col)} ${y(p.row)}`;
-		if (c.row === p.row || line) return `${d} L ${x(c.col)} ${y(c.row)}`;
+		if (c.row === p.row) return `${d} L ${x(c.col)} ${y(c.row)}`;
 		const end = p.row % 2 ? 0 : per - 1;
-		const sweep = (end === per - 1) !== climb ? 1 : 0;
+		const sweep = end ? 1 : 0;
 		return `${d} L ${x(end)} ${y(p.row)} A ${ROW / 2} ${ROW / 2} 0 0 ${sweep} ${x(end)} ${y(c.row)} L ${x(c.col)} ${y(c.row)}`;
 	}
 	/** chapter index of each stop, so alternate chapters wear alternate stretches of road */
 	const chapterNo = $derived.by(() => {
 		let n = 0;
 		return all.map((s, i) => (i > 0 && all[i - 1].kind === 'checkpoint' ? ++n : n));
-	});
-	/** with `districts`, each chapter's band: from above its first row to below its last */
-	const zones = $derived.by(() => {
-		if (!districts) return [];
-		const out: { top: number; bottom: number }[] = [];
-		all.forEach((_, i) => {
-			const at = y(slots[i].row);
-			const n = chapterNo[i];
-			out[n] = out[n] ? { top: Math.min(out[n].top, at), bottom: Math.max(out[n].bottom, at) } : { top: at, bottom: at };
-		});
-		return out.map((z) => ({ y: z.top - stopSize / 2 - 34, h: z.bottom - z.top + stopSize + 34 + labelSize * 2.5 + 22 }));
 	});
 
 	const stop = $derived<RoadStop | undefined>(all[picked]);
@@ -155,7 +116,6 @@
 	{:else}
 		<div
 			class="road"
-			class:line
 			class:big={stopSize !== 28 || labelSize !== 12}
 			bind:clientWidth={width}
 			style:block-size={`${height}px`}
@@ -164,9 +124,6 @@
 			style:--slot={`${slotW}px`}
 		>
 			<svg {width} {height} aria-hidden="true">
-				{#each zones as z, n (n)}
-					<rect class="zone" class:odd={n % 2 === 1} x="1" y={z.y} width={Math.max(0, width - 2)} height={z.h} />
-				{/each}
 				{#each all.slice(0, -1) as _, i (i)}
 					<path class="seg" class:odd={chapterNo[i + 1] % 2 === 1} class:solid={road.solid[i]} d={seg(i)} />
 				{/each}
@@ -175,7 +132,7 @@
 				{#each all as s, i (s.kind === 'unit' ? s.unitId : `cp:${s.chapter}`)}
 					{@const at = slots[i]}
 					<li style:inset-inline-start={`${x(at.col)}px`} style:inset-block-start={`${y(at.row)}px`}>
-						{#if firstOfChapter(i)}<span class="chapter dx-label" class:odd={chapterNo[i] % 2 === 1} style:max-inline-size={`${at.col === per - 1 && !line ? slotW : Math.min((180 * slotW) / 112, gap - 16)}px`} title={chapterName(s.chapter)}>{chapterName(s.chapter)}</span>{/if}
+						{#if firstOfChapter(i)}<span class="chapter dx-label" class:odd={chapterNo[i] % 2 === 1} style:max-inline-size={`${at.col === per - 1 ? slotW : Math.min((180 * slotW) / 112, gap - 16)}px`} title={chapterName(s.chapter)}>{chapterName(s.chapter)}</span>{/if}
 						<button
 							type="button"
 							class="stop dx-dith {s.state}"
@@ -201,7 +158,7 @@
 			</ul>
 		</div>
 
-		{#if stop && panel}
+		{#if stop}
 			<section class="detail" aria-live="polite" bind:this={detail}>
 				<header>
 					<span class="t">{stop.title}</span>
@@ -278,38 +235,9 @@
 		display: grid;
 		justify-items: center;
 	}
-	.zone {
-		fill: var(--dx-sunk);
-		stroke: var(--dx-line);
-	}
-	.zone.odd {
-		fill: none;
-	}
 	.big .chapter {
 		/* a chapter title a little under its stops' names, never under 12px so a small road stays readable */
 		font-size: max(12px, calc(var(--label) * 0.86));
-	}
-	.line li {
-		transform: translate(calc(var(--stop) / -2), calc(var(--stop) / -2));
-		justify-items: start;
-	}
-	.line .stop {
-		grid-template-columns: var(--stop) minmax(0, 1fr);
-		align-items: center;
-		justify-items: start;
-		gap: 14px;
-		text-align: start;
-	}
-	.line .chapter {
-		inset-inline-start: calc(var(--stop) + 16px);
-	}
-	.line .name {
-		-webkit-line-clamp: 1;
-		line-clamp: 1;
-	}
-	.line .me {
-		inset-block-start: calc(var(--stop) / 2 - 8px);
-		inset-inline-end: calc(100% + 10px);
 	}
 	.chapter {
 		position: absolute;

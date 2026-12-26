@@ -15,7 +15,7 @@
 	 * A quiet button that opens a list of steps under it: the unit page's More. Arrow keys move through the
 	 * rows, Esc or a click away closes it and focus goes back to the button.
 	 */
-	let { label, icon: Glyph, items, align = 'end' }: { label: string; icon: Icon; items: MenuItem[]; align?: 'start' | 'end' } = $props();
+	let { label, icon: Glyph, items }: { label: string; icon: Icon; items: MenuItem[] } = $props();
 
 	let open = $state(false);
 	let button = $state<HTMLButtonElement>();
@@ -70,7 +70,7 @@
 	>
 	{#if open}
 		<!-- svelte-ignore a11y_interactive_supports_focus -->
-		<div bind:this={list} {id} class="list dx-pane dx-raised {align}" role="menu" aria-label={label} tabindex="-1" onkeydown={key} transition:dissolve={{ duration: 120 }}>
+		<div bind:this={list} {id} class="list dx-pane dx-raised" role="menu" aria-label={label} tabindex="-1" onkeydown={key} transition:dissolve={{ duration: 120 }}>
 			{#each items as it (it.key)}
 				{#if it.rule}<hr />{/if}
 				<button
@@ -128,18 +128,13 @@
 		position: absolute;
 		z-index: 10;
 		inset-block-start: calc(100% + 4px);
+		inset-inline-end: 0;
 		inline-size: max-content;
 		min-inline-size: 240px;
 		max-inline-size: min(340px, calc(100vw - 24px));
 		display: grid;
 		padding: 4px;
 		outline: none;
-	}
-	.list.end {
-		inset-inline-end: 0;
-	}
-	.list.start {
-		inset-inline-start: 0;
 	}
 	hr {
 		margin: 4px 0;

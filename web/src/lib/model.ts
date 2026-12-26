@@ -144,21 +144,6 @@ export const DIFFICULTIES: readonly { value: Difficulty; label: string }[] = [
 /** A plan step that studies its unit before the checkpoint: a tutor lesson, a once-over, the notes or a practice quiz. */
 export const studiesUnit = (k: PlanItemKind) => k === 'learn' || k === 'onceOver' || k === 'notes' || k === 'practice';
 
-export const PLAN_KIND_LABEL: Record<PlanItemKind, string> = {
-	learn: 'Learn',
-	notes: 'Notes',
-	practice: 'Practice quiz',
-	review: 'Review',
-	checkpoint: 'Checkpoint',
-	mock: 'Mock exam',
-	consolidate: 'Consolidate',
-	rest: 'Rest',
-	prime: 'Find what you know',
-	proveIt: 'Prove it',
-	onceOver: 'Once-over',
-	shaky: 'Shaky parts'
-};
-
 export const RATING_LABEL: Record<Rating, string> = { again: 'Again', hard: 'Hard', good: 'Good', easy: 'Easy' };
 
 /** Every unit that must come before `id`, nearest first. */

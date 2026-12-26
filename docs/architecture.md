@@ -228,7 +228,7 @@ for, so it adapts by itself.
    today's due reviews only).
 6. `done` for today's items: Review done when nothing is due; Learn done when the unit was started or mastered today;
    Checkpoint done when passed today (or the unit mastered today).
-7. `notes`: plain sentences about the important decisions (for agents; the Exam prep page shows only the pace line).
+7. `notes`: plain sentences about the important decisions (for agents; no screen shows them).
 8. After the recipe (below), a unit with parts of its notes marked Shaky gets a short **Shaky parts** step just before
    its next quiz in the plan (its checkpoint or a practice quiz on it), else first thing today; see
    [notes.md](notes.md) § "Studying the notes".
@@ -246,7 +246,7 @@ for, so it adapts by itself.
 | PATCH `/courses/:id` | `CoursePatch` → `Course` (going Only me takes the course off the profile first and fails with the reason, changing nothing, when that can't be done; switching Question types to Multiple choice rewrites unfinished quizzes' typed questions in the background, keeping each original when a rewrite fails) |
 | DELETE `/courses/:id` | → 204 (a listed course comes off the profile first, failing closed the same way) |
 | POST `/quick` | multipart: `quick` (`NewQuickCram` JSON: topic, links), `file` (repeatable) → `QuickCram` (course, unit, Tutor chat). Every link is checked first; if anything fails nothing is left behind. Without an agent the chat waits and the topic stays in the unit's summary |
-| GET `/courses/:id/graph` | → `CourseGraph` (with `readiness`: the Home pane's Ready meter and Exam prep's gauge, a band per unit; `mapBuiltAt`: when a Builder turn last ended well, null until one has here) |
+| GET `/courses/:id/graph` | → `CourseGraph` (with `readiness`: the Home pane's Ready meter and Exam prep's road, a band per unit; `mapBuiltAt`: when a Builder turn last ended well, null until one has here) |
 | POST `/courses/:id/sources` | multipart: `file` (repeatable), `kind` (SourceKind, optional; guessed from name) → `Source[]` |
 | POST `/courses/:id/links` | `NewLink` → `Source` (kind Link; refused unless a public `http(s)` address, see "Links" below) |
 | GET `/sources/:id/file` | → the file bytes (inline), or a redirect to a link's address (checked again) |
@@ -554,12 +554,11 @@ encrypts it, which is why its address comes first.
     card graded, the tutor's turn over) opens the break screen (`BurstBreak.svelte`: a 2-minute break, Back to it
     whenever). The plan is unchanged.
   - *Calm mode*: no clocks or countdowns, softer words. Where: the course's line under its name and Home's exam
-    headline (the date, not "in N days"), Exam prep's exam line, the bell's exam reminder (the weekday), the
-    roadmap's status and its carried-over stop ("3 units carried into the days left", not "Behind by 3" / "Missed 3",
-    and not in the warning colour), a quiz's time limit (taken away, as with No timers) and its "written for 1:23"
-    clock, the unit notes' writing clock, a study room's shared countdown, the burst break's minutes; "Not yet" for "Not
-    quite" (quiz, chat questions, Find what you know), a practice quiz below the pass mark is "a practice round", a
-    leech card "comes back often" (card list and review), not "keeps slipping". CRAM has no streaks.
+    headline (the date, not "in N days"), Exam prep's exam line, the bell's exam reminder (the weekday), a quiz's time
+    limit (taken away, as with No timers) and its "written for 1:23" clock, the unit notes' writing clock, a study
+    room's shared countdown, the burst break's minutes; "Not yet" for "Not quite" (quiz, chat questions, Find what you
+    know), a practice quiz below the pass mark is "a practice round", a leech card "comes back often" (card list and
+    review), not "keeps slipping". CRAM has no streaks.
   - *Typed answers*: choice questions in quizzes, chat question cards and Find what you know take a text box
     (`TypedChoice.svelte`; the choices stay hidden until "Show the choices", to read, not click). `typed.ts`
     `matchTyped` matches what was typed to the choices without an agent, strongest first: the same text (case,

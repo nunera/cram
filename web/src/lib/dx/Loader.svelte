@@ -1,6 +1,6 @@
 <script lang="ts" module>
-	/** spiral: an agent working; pulse: thinking; scan: reading sources; rain: uploading; breathe: syncing. */
-	export type LoaderKind = 'spiral' | 'pulse' | 'rain' | 'scan' | 'orbit' | 'breathe';
+	/** spiral: an agent working; pulse: thinking; scan: reading sources; breathe: syncing. */
+	export type LoaderKind = 'spiral' | 'pulse' | 'scan' | 'orbit' | 'breathe';
 </script>
 
 <script lang="ts">
@@ -46,12 +46,6 @@
 						const d = Math.hypot(x - 2, y - 2);
 						out[y * N + x] = Math.max(0, Math.cos((d - ((t * 2.6) % 4)) * 1.6)) ** 2;
 					}
-				break;
-			case 'rain':
-				for (let x = 0; x < N; x++) {
-					const pos = ((t * 5 + x * 2.3 + (x % 2) * 1.1) % 8) - 1.5;
-					for (let y = 0; y < N; y++) out[y * N + x] = Math.max(0, 1 - Math.abs(y - pos) * 0.55) * (y <= pos + 0.5 ? 1 : 0.2);
-				}
 				break;
 			case 'scan': {
 				const p = (t * 3) % 8;

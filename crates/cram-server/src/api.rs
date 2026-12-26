@@ -33,7 +33,7 @@ use crate::learning;
 use crate::platform;
 use crate::priming;
 use crate::share;
-use crate::{chat_images, lab, notes, pagemap, quick, scheduler, sheet};
+use crate::{chat_images, notes, pagemap, quick, scheduler, sheet};
 
 type S = State<AppRef>;
 type J<T> = ApiResult<Json<T>>;
@@ -167,7 +167,6 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/together/duel/rematch", post(rematch))
         .route("/together/duel/answer", post(duel_answer))
         .route("/events", get(events))
-        .route("/lab/responses", get(lab_responses).put(save_lab_responses))
         .route("/version", get(version))
         .merge(crate::levels::routes())
         .merge(crate::notes_study::routes())
@@ -1272,16 +1271,6 @@ fn web_build_hash(mut files: Vec<(String, [u8; 32])>) -> String {
 /// `GET /version`: never cached, so a tab asking again always hears the running server.
 async fn version() -> impl IntoResponse {
     ([(header::CACHE_CONTROL, "no-store")], Json(BuildInfo { build: build_id().to_owned() }))
-}
-
-// ───────────────────────────── design lab ─────────────────────────────
-
-async fn lab_responses(State(app): S) -> J<LabResponses> {
-    Ok(Json(lab::load(&app).await?))
-}
-
-async fn save_lab_responses(State(app): S, Json(b): Json<LabResponses>) -> J<LabResponses> {
-    Ok(Json(lab::save(&app, b).await?))
 }
 
 async fn spa(uri: Uri) -> Response {

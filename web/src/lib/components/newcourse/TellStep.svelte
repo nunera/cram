@@ -9,7 +9,7 @@
 	import { Speech } from '#lib/speech/speech.svelte.ts';
 
 	/**
-	 * The first step: "Tell omp about this course" (q23 A). Left, the talk pane: the big mic inside the dithered wave,
+	 * The first step: "Tell omp about this course". Left, the talk pane: the big mic inside the dithered wave,
 	 * "Listening… 0:23" and the words arriving live, the newest still grey. Right, "What omp heard": the chips omp
 	 * picked out of them (course, subject, exam, minutes a day, topics, worries, material) to tick or fix. Where the
 	 * browser can't recognise speech, the mic is recorded and CRAM's server hears it with whisper.cpp
@@ -217,7 +217,7 @@
 		display: grid;
 		gap: 16px;
 	}
-	/* q23 A: talk on the left, what CRAM heard on the right */
+	/* talk on the left, what CRAM heard on the right */
 	@container (min-width: 700px) {
 		.a {
 			grid-template-columns: minmax(0, 1fr) clamp(280px, 40%, 420px);

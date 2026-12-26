@@ -7,7 +7,7 @@
 	import type { ListenPhase } from './listen.ts';
 
 	/**
-	 * The composer's mic, full screen (the design lab's q23 B): the dithered wave moving with the voice (`level`, 0 to
+	 * The composer's mic, full screen: the dithered wave moving with the voice (`level`, 0 to
 	 * 1; reduced motion holds it still), "Listening… 0:23", the words as they arrive, Cancel and Done. Done stops and
 	 * waits for the last words to be written down; Esc, the × and Cancel discard. It sits over the whole window, the
 	 * focus held inside and given back on close.
