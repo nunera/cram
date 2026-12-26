@@ -546,11 +546,12 @@ encrypts it, which is why its address comes first.
   agents' prompts (`learner_block`); the rest is in the web app:
   - *Read it to me*: tutor messages (`dock/ChatView.svelte`), lesson steps (`LessonCard.svelte`) and unit notes get
     Read it to me, then Pause / Go on and Stop (`ReadAloud.svelte`). `speech/reader.svelte.ts` reads the words on
-    screen (formulas as one word each, said the way `speech/speakable.ts` says maths; code blocks, pictures and
-    navigation skipped), lighting the word being said with the CSS Custom Highlight API (`::highlight(cram-reading)`)
-    and keeping it in view; `speech/words.ts` maps where the voice is to the word on screen. The voice is the Cat
-    tutor's (`speech/voice.ts`, shared with `cat/teacher.svelte.ts`): Piper from `/api/tts`, else the browser's Web
-    Speech voice (which reports each word), else a silent clock at a reading pace.
+    screen (each formula as one word, said from its LaTeX, `data-tex`, the way `speech/speakable.ts` says maths; code
+    blocks, pictures, a figure's labels and navigation skipped), lighting the word being said with the CSS Custom
+    Highlight API (`::highlight(cram-reading)`) and keeping it in view; `speech/words.ts` maps where the voice is to
+    the word on screen. The voice is the Cat tutor's (`speech/voice.ts`, shared with `cat/teacher.svelte.ts`): Piper
+    from `/api/tts`, else the browser's Web Speech voice (which reports each word), else a silent clock at a reading
+    pace, a formula lit for as long as its words take.
   - *Short bursts*: study screens (a quiz, a review, a tutor chat open in the dock) count the minutes studied, once
     however many are open (`bursts.ts` `Pacer`, kept per tab); after 10 the next natural stop (a question answered, a
     card graded, the tutor's turn over) opens the break screen (`BurstBreak.svelte`: a 2-minute break, Back to it

@@ -200,7 +200,8 @@
 {:else}
 	<div class="fig" data-figure={src}>
 		{#if m.title}<p class="title">{@html tex(m.title)}</p>{/if}
-		<div class="plot" bind:clientWidth={width}>
+		<!-- Read it to me says the title and the caption, not the labels on the drawing -->
+		<div class="plot" data-read-skip bind:clientWidth={width}>
 			{#if box && view && drawing && axes}
 				<div class="box" style:inline-size={`${box.w}px`} style:block-size={`${box.h}px`}>
 					<svg
@@ -309,14 +310,14 @@
 			{/if}
 		</div>
 		{#if legend.length}
-			<ul class="legend">
+			<ul class="legend" data-read-skip>
 				{#each legend as l (l.key)}
 					<li><span class="swatch" style:background={`var(--fig-${l.color})`} aria-hidden="true"></span><span style:color={`var(--fig-${l.color}-ink, var(--fig-${l.color}))`}>{@html tex(l.text)}</span></li>
 				{/each}
 			</ul>
 		{/if}
 		{#each still ? [] : m.sliders as s, i (s.name)}
-			<div class="slide">
+			<div class="slide" data-read-skip>
 				<span class="name">{@html tex(s.label)}</span>
 				<Slider
 					bind:value={values[i]}
