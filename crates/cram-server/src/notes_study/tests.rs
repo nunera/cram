@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use serde_json::json;
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
@@ -144,7 +145,8 @@ async fn highlights_are_kept_listed_and_removed() {
     let app = app();
     let (_, unit) = calculus(&app).await;
     let add = |quote: &str| {
-        let h = NewHighlight { quote: quote.into(), before: "Treat ".into(), after: " as a".into() };
+        let h =
+            NewHighlight { quote: quote.into(), before: "Treat ".into(), after: " as a".into(), crossed_out: false };
         add_highlight(State(Arc::clone(&app)), Path(unit.id.clone()), Json(h))
     };
     let Json(h) = add("y").await.expect("add");
@@ -160,6 +162,27 @@ async fn highlights_are_kept_listed_and_removed() {
     assert_eq!(s.highlights, vec![h2]);
     assert!(remove_highlight(State(Arc::clone(&app)), Path((unit.id.clone(), h.id))).await.is_err(), "gone");
     assert!(study(State(Arc::clone(&app)), Path("nope".into())).await.is_err(), "no such unit");
+}
+
+#[tokio::test]
+async fn words_crossed_out_are_kept_beside_highlights_and_taken_off_alike() {
+    let app = app();
+    let (_, unit) = calculus(&app).await;
+    let add = |body: serde_json::Value| {
+        let h: NewHighlight = serde_json::from_value(body).expect("a page's request");
+        add_highlight(State(Arc::clone(&app)), Path(unit.id.clone()), Json(h))
+    };
+    // A page from before crossing out sends no `crossedOut`: a highlight.
+    let Json(lit) = add(json!({ "quote": "limits", "before": "", "after": "" })).await.expect("highlight");
+    let Json(out) = add(json!({ "quote": "a proof you can skip", "before": "", "after": "", "crossedOut": true }))
+        .await
+        .expect("cross out");
+    assert_eq!((lit.crossed_out, out.crossed_out), (false, true));
+
+    let Json(s) = study(State(Arc::clone(&app)), Path(unit.id.clone())).await.expect("study");
+    assert_eq!(wire(s).highlights, vec![lit.clone(), out.clone()]);
+    let Json(s) = remove_highlight(State(Arc::clone(&app)), Path((unit.id.clone(), out.id))).await.expect("remove");
+    assert_eq!(s.highlights, vec![lit]);
 }
 
 /// A quiz on `unit` created at `at`, of `kind`, with these questions.

@@ -198,9 +198,10 @@ Endpoints (`/api`):
   every question of a marked unit, "Struggling with this unit"; pressed again it takes the unit's mark off) with the
   ⋯ beside it (**Flag: wrong or unclear**, on both slides; the dock's top line then reads "1 flagged · Undo"), the
   question large, then the choices as rows (`ChoiceList`: click or keys 1–9 pick, and the pick can change until the
-  reveal; a number answer is one big field), then **How sure are you?** on the dithered 1–10 rail (`SureRail`: ← →
-  or a click; 1–4 reads as a guess, 5–7 unsure, 8–10 sure), then **Check** (Enter). Side by side, the same size:
-  **Not sure** (key N) and **I haven't learned this yet** (key 0), which answer at once with no how-sure.
+  reveal; the button at a row's end or Shift 1–9 crosses a choice out, as in quizzes; a number answer is one big
+  field), then **How sure are you?** on the dithered 1–10 rail (`SureRail`: ← → or a click; 1–4 reads as a guess,
+  5–7 unsure, 8–10 sure), then **Check** (Enter). Side by side, the same size: **Not sure** (key N) and **I haven't
+  learned this yet** (key 0), which answer at once with no how-sure.
 - **Feedback slide**: right or not quite (or Not sure / Not learned yet) with "you said 9 / 10", the choices again
   with the right one purple with a check and a wrong pick orange, dashed, with a cross, why, "You were sure about this
   one: the tutor starts here" after a sure miss, and an optional note: "What did you know, and what didn't you?"

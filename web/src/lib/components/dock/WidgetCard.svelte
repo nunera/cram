@@ -7,6 +7,7 @@
 	import Markdown from '#lib/components/Markdown.svelte';
 	import { asCode, codeTyping, isCode } from '#lib/codetype.ts';
 	import ChoiceList from '#lib/components/study/ChoiceList.svelte';
+	import { crossKey, crossOut, pickOne, type ChoiceMarks } from '#lib/components/study/crossout.ts';
 	import SureRail, { nudge } from '#lib/components/study/SureRail.svelte';
 	import Thinking from '#lib/components/study/Thinking.svelte';
 	import { api } from '#lib/api/client.ts';
@@ -21,15 +22,15 @@
 
 	/**
 	 * An agent's inline question (`ask_learner`). A choice question: click a choice or press 1–9 to pick it (it can
-	 * change until Check), set how sure on the rail when the card asks (← → move it), then Check or Enter. Typed and
-	 * explain-back questions (courses that ask mixed types) take a text box and Ctrl Enter. The server grades the
-	 * answer with the tutor's kept key and the card shows it at once: Right or Not quite, the right choice next to
-	 * the pick, and the tutor's why. "I'm stuck" sends no answer but the next rung of help (`rung`: hint, then the
-	 * next step, then the solution), with any work so far. `tellChat` (the tutor's latest open question) adds "Just
-	 * tell me" under it: the tutor explains outright, then asks one check. Once answered, its ⋯ also flags it as wrong
-	 * or unclear (it stops counting toward levels and readiness), and unflags it. With Typed answers on, a choice
-	 * question is typed: the choice it matches for sure is sent as the pick, anything else as typed, for the tutor to
-	 * judge.
+	 * change until Check; Shift 1–9 or the button at its end crosses it out), set how sure on the rail when the card
+	 * asks (← → move it), then Check or Enter. Typed and explain-back questions (courses that ask mixed types) take a
+	 * text box and Ctrl Enter. The server grades the answer with the tutor's kept key and the card shows it at once:
+	 * Right or Not quite, the right choice next to the pick, and the tutor's why. "I'm stuck" sends no answer but the
+	 * next rung of help (`rung`: hint, then the next step, then the solution), with any work so far. `tellChat` (the
+	 * tutor's latest open question) adds "Just tell me" under it: the tutor explains outright, then asks one check.
+	 * Once answered, its ⋯ also flags it as wrong or unclear (it stops counting toward levels and readiness), and
+	 * unflags it. With Typed answers on, a choice question is typed: the choice it matches for sure is sent as the
+	 * pick, anything else as typed, for the tutor to judge.
 	 */
 	let { widget, rung = 'hint', tellChat }: { widget: Widget; rung?: StuckRung; tellChat?: string } = $props();
 
@@ -51,7 +52,7 @@
 		explainBack: 'In your own words, as if teaching a friend'
 	};
 
-	let picked = $state<number | null>(null);
+	let marks = $state<ChoiceMarks>({ picks: [], out: [] });
 	let typed = $state('');
 	let sure = $state<number | null>(null);
 	let thinking = $state('');
@@ -69,12 +70,12 @@
 			const m = typing ? matchTyped(typed, widget.choices) : null;
 			return m?.kind === 'pick' ? widget.choices[m.index] : typed.trim();
 		}
-		return picked === null ? '' : widget.choices[picked];
+		return marks.picks.length ? widget.choices[marks.picks[0]] : '';
 	});
 	const needsSure = $derived(widget.askConfidence);
 	const ready = $derived(answer.length > 0 && (!needsSure || sure !== null));
 	const hint = $derived.by(() => {
-		if (!answer) return typing ? 'Type the answer' : picks ? `Pick with 1–${Math.min(9, widget.choices.length)} or a click` : 'Ctrl Enter checks';
+		if (!answer) return typing ? 'Type the answer' : picks ? `Pick with 1–${Math.min(9, widget.choices.length)} or a click, Shift crosses out` : 'Ctrl Enter checks';
 		if (needsSure && sure === null) return 'Set how sure you are (← →), then check';
 		return picks ? 'Enter checks' : 'Ctrl Enter checks';
 	});
@@ -138,15 +139,19 @@
 		}
 		const t = e.target as HTMLElement;
 		if (/^(TEXTAREA|INPUT)$/.test(t.tagName)) return;
+		const out = typing ? null : crossKey(e, widget.choices.length);
 		if (e.key === 'Enter' && picks) {
 			// also from the sure rail: pick, set how sure, Enter checks
 			e.preventDefault();
 			submit();
 		} else if (t.getAttribute('role') === 'slider') {
 			return;
+		} else if (out !== null) {
+			e.preventDefault();
+			marks = crossOut(marks, out);
 		} else if (picks && !typing && /^[1-9]$/.test(e.key) && Number(e.key) <= widget.choices.length) {
 			e.preventDefault();
-			picked = Number(e.key) - 1;
+			marks = pickOne(marks, Number(e.key) - 1);
 		} else if (needsSure && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
 			e.preventDefault();
 			sure = nudge(sure, e.key === 'ArrowRight' ? 1 : -1);
@@ -178,7 +183,7 @@
 			{/if}
 			{#if picks}
 				{#if pick < 0 && reply.answer}<div class="given"><Markdown text={reply.answer} /></div>{/if}
-				<ChoiceList choices={widget.choices} picked={pick >= 0 ? pick : null} right={widget.answer ?? null} revealed />
+				<ChoiceList choices={widget.choices} marks={{ picks: pick >= 0 ? [pick] : [], out: marks.out }} right={widget.answer ?? null} revealed />
 			{:else}
 				<div class="given"><Markdown text={code ? asCode(reply.answer) : reply.answer} /></div>
 			{/if}
@@ -207,7 +212,7 @@
 		{#if typing}
 			<TypedChoice choices={widget.choices} bind:value={typed} disabled={!!busy} autofocus={false} onenter={submit} />
 		{:else if picks}
-			<ChoiceList choices={widget.choices} bind:picked disabled={!!busy} />
+			<ChoiceList choices={widget.choices} bind:marks disabled={!!busy} />
 		{:else}
 			<textarea class="dx-textarea" bind:value={typed} use:codeTyping={code} rows={widget.kind === 'explainBack' ? 4 : 2} placeholder={HOLDER[widget.kind]} aria-label={HEAD[widget.kind]}></textarea>
 		{/if}

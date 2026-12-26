@@ -2,6 +2,7 @@
 // sheet with its blanks and answers, the four-step path's state, and where shaky parts and the path are reached
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import type { NotesHighlight } from '../../api/bindings.ts';
 import { parseNotes, partAnchor, type Notes } from './notes.ts';
 import { anchorOf, firstShaky, findHighlight, pathState, placeHighlights, printSheet, startsWithNotes, type PathInput } from './study.ts';
 
@@ -11,7 +12,7 @@ function parsed(body: string): Notes {
 	return r.notes;
 }
 
-const hl = (id: string, text: string, start: number, end: number) => ({ id, createdAt: 0, ...anchorOf(text, start, end) });
+const hl = (id: string, text: string, start: number, end: number) => ({ id, createdAt: 0, crossedOut: false, ...anchorOf(text, start, end) });
 
 // ── highlights ──
 
@@ -36,6 +37,17 @@ test('after a rewrite a highlight follows its words, to the copy its context mat
 	assert.ok(found);
 	assert.equal(after.slice(found.start, found.end), 'the chain rule');
 	assert.ok(found.start > after.indexOf('\n\n'), 'the copy with its old context, not the first one');
+});
+
+test('words crossed out are found again like highlights, but once gone there is nothing to list', () => {
+	const cross = (quote: string): NotesHighlight => ({ id: quote, quote, before: '', after: '', crossedOut: true, createdAt: 1 });
+	const lit: NotesHighlight = { ...cross('y'), id: 'lit', quote: 'function', crossedOut: false };
+	const { placed, orphans } = placeHighlights('Treat y as a function of x.', [cross('Treat y'), lit, cross('a line the rewrite dropped')]);
+	assert.deepEqual(placed, [
+		{ id: 'Treat y', crossedOut: true, start: 0, end: 7 },
+		{ id: 'lit', crossedOut: false, start: 13, end: 21 }
+	]);
+	assert.deepEqual(orphans, []);
 });
 
 test('a highlight whose words are gone is listed apart, never dropped', () => {

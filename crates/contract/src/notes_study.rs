@@ -1,6 +1,6 @@
 //! Studying a unit's notes (docs/notes.md § "Studying the notes"): Got it / Shaky on each part (shaky parts bring the
-//! unit back in the plan), your highlights (anchored by their words, so they outlive a rewrite), and the four-step
-//! path through a unit (Notes → Quiz → Fix → Level).
+//! unit back in the plan), your highlights and the words you crossed out (anchored by their words, so they outlive a
+//! rewrite), and the four-step path through a unit (Notes → Quiz → Fix → Level).
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -35,8 +35,9 @@ pub struct MarkPart {
     pub mark: Option<PartMark>,
 }
 
-/// A highlight: the words highlighted and a little text either side (as read on the page, math as it shows), found
-/// again by its words wherever they are in the notes; whose words are gone it is listed apart, never dropped.
+/// A highlight, or words crossed out: the words and a little text either side (as read on the page, math as it shows),
+/// found again by the words wherever they are in the notes. A highlight whose words are gone is listed apart, never
+/// dropped.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct NotesHighlight {
@@ -44,6 +45,8 @@ pub struct NotesHighlight {
     pub quote: String,
     pub before: String,
     pub after: String,
+    /// Crossed out rather than highlighted.
+    pub crossed_out: bool,
     #[specta(type = Num)]
     pub created_at: Ms,
 }
@@ -55,6 +58,9 @@ pub struct NewHighlight {
     pub quote: String,
     pub before: String,
     pub after: String,
+    /// Cross the words out rather than highlight them.
+    #[serde(default)]
+    pub crossed_out: bool,
 }
 
 /// `GET /api/units/{id}/notes/study` (and every change's answer): the unit's part marks and highlights.
@@ -64,7 +70,7 @@ pub struct NotesStudy {
     pub unit_id: Id,
     /// The marks on parts the Detailed notes have now, in no order.
     pub marks: Vec<NotesMark>,
-    /// Oldest first.
+    /// Words crossed out among them, oldest first.
     pub highlights: Vec<NotesHighlight>,
 }
 

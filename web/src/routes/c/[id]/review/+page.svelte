@@ -404,7 +404,7 @@
 								<div class="yours"><span class="dx-label">You wrote</span><Markdown text={code ? asCode(response) : response} /></div>
 							{/if}
 							<!-- the choices again, the right one solid and a wrong pick dashed; the answer in words only when the back names no choice -->
-							{#if mc}<div class="marked"><ChoiceList choices={mc.choices} {picked} {right} revealed /></div>{/if}
+							{#if mc}<div class="marked"><ChoiceList choices={mc.choices} marks={{ picks: picked === null ? [] : [picked], out: [] }} {right} revealed /></div>{/if}
 							{#if card.back && (!mc || right === null)}<div class="answertext"><Markdown text={card.back} /></div>{/if}
 							{#if card.explanation}<div class="why"><span class="dx-label">Why</span><Markdown text={card.explanation} /></div>{/if}
 							{#if card.hint}<div class="why"><span class="dx-label">Remember it by</span><Markdown text={card.hint} /></div>{/if}

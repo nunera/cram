@@ -6,15 +6,15 @@
 	import type { NotesHighlight, NotesStudy, PartMark } from '#lib/api/bindings.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import type { Form, Notes, Part } from './notes.ts';
-	import { anchorOf, firstShaky, placeHighlights } from './study.ts';
+	import { anchorOf, firstShaky, placeHighlights, type Placed } from './study.ts';
 	import { offsetAt, rangeOf, textMap } from './textmap.ts';
 
 	/**
 	 * The notes with what you add to them: Got it / Shaky closing each part (Shaky brings the unit back in the plan,
-	 * before its next quiz) and your highlights (select words, Highlight; click one, Remove). Highlights are found
-	 * again by their words, so they outlive a rewrite; in the Detailed notes those whose words are gone are listed under
-	 * them. `#shaky` in the address goes to the first shaky part, open. `body` draws the notes, with the marks as its
-	 * `partFoot`.
+	 * before its next quiz), your highlights, and the words you crossed out (select words, Highlight or Cross out; click
+	 * one to take it off). Both are found again by their words, so they outlive a rewrite; in the Detailed notes the
+	 * highlights whose words are gone are listed under them. `#shaky` in the address goes to the first shaky part, open.
+	 * `body` draws the notes, with the marks as its `partFoot`.
 	 */
 	let { unitId, notes, form, body }: { unitId: string; notes: Notes; form: Form; body: Snippet<[Snippet<[Part, number]>]> } = $props();
 
@@ -52,14 +52,15 @@
 		void tick().then(() => (id ? location.replace(`#${id}`) : document.getElementById('notes')?.scrollIntoView({ block: 'start' })));
 	});
 
-	// ── highlights ──
-	const NAME = 'cram-notes';
+	// ── highlights and crossed-out words ──
+	const LIT = 'cram-notes';
+	const OUT = 'cram-notes-out';
 	const painting = typeof CSS !== 'undefined' && 'highlights' in CSS;
 	let box = $state<HTMLElement>();
-	let placed: { id: string; start: number; end: number }[] = [];
+	let placed: Placed[] = [];
 	let orphans = $state<NotesHighlight[]>([]);
 
-	/** Finds every highlight in the notes as they read now and paints it (nothing on the page changes). */
+	/** Finds them all in the notes as they read now and paints them (nothing on the page changes). */
 	function paint() {
 		if (!box || !study) return;
 		const map = textMap(box);
@@ -67,8 +68,10 @@
 		placed = form === 'summary' ? [] : found.placed;
 		if (form === 'detailed') orphans = found.orphans;
 		if (!painting) return;
-		const ranges = placed.flatMap((p) => rangeOf(map, p.start, p.end) ?? []);
-		CSS.highlights.set(NAME, new Highlight(...ranges));
+		for (const name of [LIT, OUT]) {
+			const ranges = placed.filter((p) => p.crossedOut === (name === OUT)).flatMap((p) => rangeOf(map, p.start, p.end) ?? []);
+			CSS.highlights.set(name, new Highlight(...ranges));
+		}
 	}
 	let frame = 0;
 	const repaint = () => {
@@ -87,11 +90,16 @@
 	});
 	onDestroy(() => {
 		cancelAnimationFrame(frame);
-		if (painting) CSS.highlights.delete(NAME);
+		if (painting) for (const name of [LIT, OUT]) CSS.highlights.delete(name);
 	});
 
-	/** The little bar over a selection (Highlight) or a highlight clicked (Remove). */
-	let bar = $state<{ x: number; y: number; add: { start: number; end: number; text: string } | null; remove: string[] } | null>(null);
+	/** The little bar over a selection (Highlight, Cross out), or over highlighted or crossed-out words clicked (take it off). */
+	let bar = $state<{ x: number; y: number; add: { start: number; end: number; text: string } | null; under: Placed[] } | null>(null);
+	const lit = $derived(bar?.under.filter((p) => !p.crossedOut) ?? []);
+	const out = $derived(bar?.under.filter((p) => p.crossedOut) ?? []);
+	let barWidth = $state(0);
+	/** its middle, moved in from the window's edge as far as it takes to show all of it */
+	const barX = $derived(Math.max(barWidth / 2 + 8, Math.min(bar?.x ?? 0, innerWidth - barWidth / 2 - 8)));
 	function selected() {
 		const sel = getSelection();
 		if (!box || !sel?.rangeCount || form === 'summary') return (bar = null);
@@ -100,28 +108,28 @@
 		const map = textMap(box);
 		const start = offsetAt(map, r.startContainer, r.startOffset);
 		const end = offsetAt(map, r.endContainer, r.endOffset);
-		const remove = placed.filter((p) => (start === end ? p.start <= start && start < p.end : p.start < end && p.end > start)).map((p) => p.id);
+		const under = placed.filter((p) => (start === end ? p.start <= start && start < p.end : p.start < end && p.end > start));
 		const add = start < end && map.text.slice(start, end).trim() ? { start, end, text: map.text } : null;
-		if (!add && !remove.length) return (bar = null);
-		const rect = r.getClientRects()[0] ?? r.getBoundingClientRect();
-		bar = { x: rect.left + rect.width / 2, y: rect.top, add, remove };
+		if (!add && !under.length) return (bar = null);
+		const rect = add ? r.getBoundingClientRect() : (r.getClientRects()[0] ?? r.getBoundingClientRect());
+		bar = { x: rect.left + rect.width / 2, y: rect.top, add, under };
 	}
-	async function highlight() {
+	async function highlight(crossedOut: boolean) {
 		const a = bar?.add;
 		bar = null;
 		if (!a || !study) return;
 		try {
-			const h = await api.addHighlight(unitId, anchorOf(a.text, a.start, a.end));
+			const h = await api.addHighlight(unitId, { ...anchorOf(a.text, a.start, a.end), crossedOut });
 			study.highlights.push(h);
 			getSelection()?.removeAllRanges();
 		} catch (e) {
-			ui.say(`Couldn’t highlight it: ${message(e)}`);
+			ui.say(`Couldn’t ${crossedOut ? 'cross it out' : 'highlight it'}: ${message(e)}`);
 		}
 	}
-	async function unhighlight(ids: string[]) {
+	async function unhighlight(hs: { id: string }[]) {
 		bar = null;
 		try {
-			for (const id of ids) study = await api.removeHighlight(unitId, id);
+			for (const { id } of hs) study = await api.removeHighlight(unitId, id);
 		} catch (e) {
 			ui.say(`Couldn’t remove it: ${message(e)}`);
 		}
@@ -154,16 +162,20 @@
 		<h3 class="dx-label">Highlights no longer in the notes</h3>
 		<ul>
 			{#each orphans as h (h.id)}
-				<li><mark>{h.quote}</mark><button type="button" class="dx-link" onclick={() => unhighlight([h.id])}>Remove</button></li>
+				<li><mark>{h.quote}</mark><button type="button" class="dx-link" onclick={() => unhighlight([h])}>Remove</button></li>
 			{/each}
 		</ul>
 	</section>
 {/if}
 
 {#if bar}
-	<div class="bar" style:left="{bar.x}px" style:top="{bar.y}px" role="toolbar" aria-label="Highlight" tabindex="-1" onpointerdown={(e) => e.preventDefault()}>
-		{#if bar.add}<button type="button" onclick={highlight}>Highlight</button>{/if}
-		{#if bar.remove.length}<button type="button" onclick={() => bar && unhighlight(bar.remove)}>Remove highlight</button>{/if}
+	<div class="bar" bind:offsetWidth={barWidth} style:left="{barX}px" style:top="{bar.y}px" role="toolbar" aria-label="Highlight or cross out" tabindex="-1" onpointerdown={(e) => e.preventDefault()}>
+		{#if bar.add}
+			<button type="button" onclick={() => highlight(false)}>Highlight</button>
+			<button type="button" onclick={() => highlight(true)}>Cross out</button>
+		{/if}
+		{#if lit.length}<button type="button" onclick={() => unhighlight(lit)}>Remove highlight</button>{/if}
+		{#if out.length}<button type="button" onclick={() => unhighlight(out)}>Take the line off</button>{/if}
 	</div>
 {/if}
 
@@ -173,6 +185,10 @@
 	}
 	:global(::highlight(cram-notes)) {
 		background-color: oklch(0.85 0.15 90 / 0.32);
+	}
+	:global(::highlight(cram-notes-out)) {
+		color: var(--dx-ink-3);
+		text-decoration: line-through 1.5px;
 	}
 	.marks {
 		display: flex;
@@ -234,7 +250,10 @@
 		position: fixed;
 		z-index: 30;
 		display: flex;
+		flex-wrap: wrap;
 		gap: 2px;
+		inline-size: max-content;
+		max-inline-size: calc(100vw - 16px);
 		padding: 3px;
 		transform: translate(-50%, calc(-100% - 6px));
 		border: 1px solid var(--dx-line-3);
@@ -252,5 +271,10 @@
 	}
 	.bar button:hover {
 		background: color-mix(in oklch, var(--dx-accent) 18%, transparent);
+	}
+	@media (pointer: coarse) {
+		.bar button {
+			min-block-size: var(--dx-tap);
+		}
 	}
 </style>

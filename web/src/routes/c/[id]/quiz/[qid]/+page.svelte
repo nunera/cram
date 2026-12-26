@@ -18,6 +18,7 @@
 	import { asCode, codeTyping, isCode } from '#lib/codetype.ts';
 	import ChoiceList from '#lib/components/study/ChoiceList.svelte';
 	import QuizDelete from '#lib/components/study/QuizDelete.svelte';
+	import { crossKey, crossOut, pickOne, toggleOne, type ChoiceMarks } from '#lib/components/study/crossout.ts';
 	import SureRail, { nudge, ZONES } from '#lib/components/study/SureRail.svelte';
 	import WriterLog from '#lib/components/study/WriterLog.svelte';
 	import LikeThisMenu from '#lib/components/levels/LikeThisMenu.svelte';
@@ -44,9 +45,10 @@
 
 	/**
 	 * Take a quiz, one question per page, then read the results. A choice question: click a choice or press 1–9 to
-	 * pick it (it can change), set how sure on the rail when the quiz asks (← →, before anything is revealed, in both
-	 * feedback modes), then Check (Enter). With feedback after each question the answer is final once checked: Right
-	 * or Not quite, the right choice next to the pick, the why, an optional comment the tutor reads, and Next (Enter).
+	 * pick it (it can change), cross out the ones it can't be (the button at a choice's end, or Shift 1–9), set how sure
+	 * on the rail when the quiz asks (← →, before anything is revealed, in both feedback modes), then Check (Enter).
+	 * With feedback after each question the answer is final once checked: Right or Not quite, the right choice next to
+	 * the pick, the why, an optional comment the tutor reads, and Next (Enter).
 	 * With feedback at the end it is saved and the next question comes. "Not sure" (N) and "I don't know" (0) answer
 	 * as wrong without a pick or a how-sure. Typed, number, fill-in, explain and problem questions (from a quiz with
 	 * mixed types) take a text box and Ctrl Enter. The ⋯ flags a question as wrong or unclear: it stays in place, marked,
@@ -67,8 +69,7 @@
 	const cfg = $derived(quiz?.config);
 
 	let idx = $state(0);
-	let picked = $state<number | null>(null);
-	let picks = $state<number[]>([]);
+	let marks = $state<ChoiceMarks>({ picks: [], out: [] });
 	let typed = $state('');
 	/** The pass being (or last) sent, so Try again repeats it. */
 	let passed = $state<AnswerPass | null>(null);
@@ -96,11 +97,11 @@
 	/** The next question after this one neither answered nor flagged (an older quiz can have answered ones ahead), or -1. */
 	const ahead = $derived(quiz ? nextOpen(quiz, idx) : -1);
 	const last = $derived(ahead < 0);
-	const response = $derived(typing ? typed.trim() : single ? (picked === null ? '' : String(picked)) : multi ? [...picks].sort((a, b) => a - b).join(',') : typed.trim());
+	const response = $derived((single || multi) && !typing ? marks.picks.toSorted((a, b) => a - b).join(',') : typed.trim());
 	const ready = $derived(response !== '' && (!askSure || sure !== null));
 	const hint = $derived.by(() => {
 		if (!q) return '';
-		if (response === '') return typing ? (multi ? 'Type every one that fits, split with ;' : 'Type the answer') : single ? `Pick one with a click or 1–${Math.min(9, q.choices.length)}` : multi ? 'Pick every one that fits' : 'Type your answer';
+		if (response === '') return typing ? (multi ? 'Type every one that fits, split with ;' : 'Type the answer') : single ? `Pick one with a click or 1–${Math.min(9, q.choices.length)}, Shift crosses out` : multi ? 'Pick every one that fits, Shift crosses out' : 'Type your answer';
 		if (askSure && sure === null) return 'Now set how sure you are (← →)';
 		return single || typing ? 'Enter checks' : 'Ctrl Enter checks';
 	});
@@ -169,8 +170,7 @@
 	}
 
 	function clear() {
-		picked = null;
-		picks = [];
+		marks = { picks: [], out: [] };
 		typed = '';
 		passed = null;
 		sure = null;
@@ -192,10 +192,6 @@
 		} finally {
 			busy = false;
 		}
-	}
-
-	function toggle(i: number) {
-		picks = picks.includes(i) ? picks.filter((x) => x !== i) : [...picks, i];
 	}
 
 	/** "Not sure" / "I don't know": answered as wrong at once, in either feedback mode, with no how-sure. */
@@ -363,13 +359,13 @@
 		}
 		if (quiz?.status !== 'inProgress' || !q) return;
 		const t = e.target as HTMLElement;
-		const typing = /^(TEXTAREA|INPUT|SELECT)$/.test(t.tagName) || t.isContentEditable;
+		const inField = /^(TEXTAREA|INPUT|SELECT)$/.test(t.tagName) || t.isContentEditable;
 		if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
 			e.preventDefault();
 			void next();
 			return;
 		}
-		if (typing || e.ctrlKey || e.altKey || e.metaKey) return;
+		if (inField || e.ctrlKey || e.altKey || e.metaKey) return;
 		if (e.key === 'Enter') {
 			// Enter on a focused button clicks it, like any button; on the sure rail it goes on.
 			if (t.tagName === 'BUTTON' && !t.closest('.choices')) return;
@@ -394,11 +390,15 @@
 			pass('dontKnow');
 			return;
 		}
+		if ((!single && !multi) || typing) return;
+		const out = crossKey(e, q.choices.length);
 		const n = Number(e.key);
-		if ((single || multi) && !typing && n >= 1 && n <= Math.min(9, q.choices.length)) {
+		if (out !== null) {
 			e.preventDefault();
-			if (single) picked = n - 1;
-			else toggle(n - 1);
+			marks = crossOut(marks, out);
+		} else if (n >= 1 && n <= Math.min(9, q.choices.length)) {
+			e.preventDefault();
+			marks = single ? pickOne(marks, n - 1) : toggleOne(marks, n - 1);
 		}
 	}
 
@@ -637,10 +637,10 @@
 						{@const a = feedback}
 						{#if single}
 							{#if a.gradedBy !== 'auto'}<div class="given"><span class="dx-label">You</span><Markdown text={a.response} /></div>{/if}
-							<ChoiceList choices={q.choices} picked={a.pass || a.gradedBy !== 'auto' ? null : Number(a.response)} right={Number(q.answer)} revealed />
+							<ChoiceList choices={q.choices} marks={{ picks: a.pass || a.gradedBy !== 'auto' ? [] : [Number(a.response)], out: marks.out }} right={Number(q.answer)} revealed />
 						{:else if multi}
 							{#if a.gradedBy !== 'auto'}<div class="given"><span class="dx-label">You</span><Markdown text={a.response} /></div>{/if}
-							<ChoiceList choices={q.choices} right={null} revealed />
+							<ChoiceList choices={q.choices} marks={{ picks: [], out: marks.out }} revealed />
 						{:else}
 							<div class="given"><span class="dx-label">You</span><Markdown text={a.pass ? verdict(a) : !a.response ? '—' : codeAnswer(q) ? asCode(a.response) : a.response} /></div>
 						{/if}
@@ -663,15 +663,9 @@
 						{#if typing}
 							<TypedChoice choices={q.choices} bind:value={typed} disabled={busy} onenter={() => void next()} />
 						{:else if single}
-							<ChoiceList choices={q.choices} bind:picked disabled={busy} label="Pick one" />
+							<ChoiceList choices={q.choices} bind:marks disabled={busy} label="Pick one" />
 						{:else if multi}
-							<div class="choices" role="group" aria-label="Pick every one that fits">
-								{#each q.choices as c, i (i)}
-									<button type="button" role="checkbox" class="pick dx-dith" class:on={picks.includes(i)} aria-checked={picks.includes(i)} disabled={busy} onclick={() => toggle(i)}>
-										<kbd>{i + 1}</kbd><span class="text"><Markdown text={c} inline /></span>
-									</button>
-								{/each}
-							</div>
+							<ChoiceList choices={q.choices} bind:marks multi disabled={busy} label="Pick every one that fits" />
 						{:else if q.kind === 'explain' || q.kind === 'problem'}
 							<textarea class="dx-textarea typed" bind:value={typed} use:codeTyping={codeAnswer(q)} rows="6" placeholder={HOLDER[q.kind]} aria-label="Your answer"></textarea>
 						{:else}
@@ -980,43 +974,6 @@
 	}
 	.prompt.small {
 		font-size: 15px;
-	}
-	.choices {
-		display: grid;
-		gap: 4px;
-	}
-	.pick {
-		position: relative;
-		isolation: isolate;
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		min-block-size: var(--dx-tap);
-		padding: 8px 12px;
-		border: 1px solid var(--dx-line-2);
-		border-radius: var(--dx-r);
-		background: var(--dx-sunk);
-		color: var(--dx-ink);
-		font: inherit;
-		font-size: 15px;
-		text-align: start;
-		cursor: pointer;
-	}
-	.pick.on {
-		border-color: var(--dx-accent);
-	}
-	.pick .text {
-		flex: 1;
-		min-inline-size: 0;
-	}
-	/* as in ChoiceList: a figure in a choice is a small still picture */
-	.pick .text :global(.fig) {
-		max-inline-size: 280px;
-		margin: 6px 0 0;
-		pointer-events: none;
-	}
-	.pick .text :global(.fig .slide) {
-		display: none;
 	}
 	.typed {
 		font-size: 16px;
