@@ -126,7 +126,7 @@
 			return;
 		}
 		const r = s.getRangeAt(0).getBoundingClientRect();
-		sel = { text: t.slice(0, 600), messageId: a.dataset.mid ?? '', x: Math.min(innerWidth - 340, Math.max(8, r.left + r.width / 2 - 165)), y: Math.max(8, r.top - 50) };
+		sel = { text: t, messageId: a.dataset.mid ?? '', x: Math.min(innerWidth - 340, Math.max(8, r.left + r.width / 2 - 165)), y: Math.max(8, r.top - 50) };
 	}
 
 	/** A new chat (a branch of this one at that message) holding the selection, in a new tab; the learner asks first. */

@@ -1011,6 +1011,16 @@ pub(crate) fn chat_title(role: ChatRole, units: &[String], message: &str) -> Str
     }
 }
 
+/// A branch's title: the words of its passage, without figures and formulas (a plain symbol like `$y$` is a word), or
+/// after its parent when there are none.
+fn branch_title(passage: &str, parent: &str) -> String {
+    let outside = |s: &str, mark: &str| s.split(mark).step_by(2).collect::<Vec<_>>().join(" ");
+    let prose = outside(&outside(passage, "```"), "$$");
+    let words: String =
+        prose.split('$').enumerate().filter(|(i, s)| i % 2 == 0 || !s.contains('\\')).map(|(_, s)| s).collect();
+    if words.trim().is_empty() { format!("Branch of {parent}") } else { format!("“{}”", clip(&words, 40)) }
+}
+
 /// A new Tutor chat's first prompt: begin the unit, from the latest finished quiz on it when there is one. Without a
 /// unit, the learner hasn't said what to learn yet: the tutor asks.
 fn tutor_opener(quizzes: &[Quiz], unit_ids: &[Id]) -> String {
@@ -1630,14 +1640,11 @@ pub async fn branch(app: &AppRef, parent_id: String, req: BranchChat) -> ApiResu
 
     let mut row = new_row(
         &parent.chat.course_id,
-        format!("“{}”", clip(&req.excerpt, 40)),
+        branch_title(&req.excerpt, &parent.chat.title),
         ChatRole::Guide,
         parent.chat.unit_ids.clone(),
         parent.chat.effort,
     );
-    if req.excerpt.trim().is_empty() {
-        row.chat.title = format!("Branch of {}", parent.chat.title);
-    }
     row.chat.parent_id = Some(parent_id);
     row.chat.excerpt = req.excerpt.clone();
     row.chat.branch_message_id = Some(req.message_id);
@@ -1776,6 +1783,17 @@ mod tests {
             .expect("unit");
         let taught = prompts::render(Prompt::Chat(ChatRole::Tutor), &course, &[&unit], &[], None, clock());
         assert!(taught.contains("tutor for: The chain rule") && !taught.contains("## Without a unit"));
+    }
+
+    #[test]
+    fn a_branch_is_named_after_its_passages_words_not_its_formulas() {
+        let named = |passage: &str| branch_title(passage, "Definite integral");
+        assert_eq!(named("hold $y$ fixed and differentiate"), "“hold y fixed and differentiate”");
+        assert_eq!(named("so it is\n\n$$\\int_a^b f(x)\\,dx$$\n\nwhen that exists"), "“so it is when that exists”");
+        assert_eq!(named("with $\\Delta x$ small"), "“with small”");
+        for drawn in ["$$\\int_a^b f(x)\\,dx$$", "```figure\n{\"x\": [0, 1]}\n```", ""] {
+            assert_eq!(named(drawn), "Branch of Definite integral");
+        }
     }
 
     /// An omp that ends every turn at once and writes each prompt it is sent to `prompts.txt` beside it.
