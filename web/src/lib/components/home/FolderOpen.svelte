@@ -1,7 +1,9 @@
 <script lang="ts">
+	import { fade } from 'svelte/transition';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import Button from '#lib/dx/Button.svelte';
-	import { dissolve, levelTile } from '#lib/dx/dither.ts';
+	import { cubicOut } from 'svelte/easing';
+	import { levelTile, reducedMotion } from '#lib/dx/dither.ts';
 	import { ink } from '#lib/dx/theme.svelte.ts';
 	import CoursePane from '#lib/components/CoursePane.svelte';
 	import CourseTint from '#lib/components/CourseTint.svelte';
@@ -31,6 +33,12 @@
 		onrename: (name: string) => unknown;
 		onungroup: () => void;
 	} = $props();
+
+	/** In and out in a tenth of a second: the pane fades and settles from just under its size. (The dither dissolve masks the whole pane, and every course on it, on each step: too slow to click through.) */
+	function pop(_: HTMLElement) {
+		if (reducedMotion()) return { duration: 0 };
+		return { duration: 110, easing: cubicOut, css: (t: number) => `opacity: ${t}; scale: ${0.97 + 0.03 * t}` };
+	}
 
 	let panel = $state<HTMLElement>();
 	const scrim = $derived(levelTile(20, 2, ink.scrim));
@@ -67,7 +75,7 @@
 	}
 </script>
 
-<div class="scrim dx-scrim" class:carrying={drag.held} style:--scrim-tile={`url(${scrim.url})`} style:--scrim-size={`${scrim.css}px`} onclick={onclose} role="presentation" transition:dissolve={{ duration: 160 }}></div>
+<div class="scrim dx-scrim" class:carrying={drag.held} style:--scrim-tile={`url(${scrim.url})`} style:--scrim-size={`${scrim.css}px`} onclick={onclose} role="presentation" transition:fade={{ duration: 90 }}></div>
 <div
 	bind:this={panel}
 	class="panel dx-pane dx-raised"
@@ -77,7 +85,7 @@
 	aria-labelledby={`${id}-n`}
 	tabindex="-1"
 	onkeydown={key}
-	transition:dissolve={{ duration: 200 }}
+	transition:pop
 >
 	<header>
 		<button type="button" class="dx-icon back" aria-label="Back to your courses" title="Back to your courses (Esc)" onclick={onclose}><ArrowLeft /></button>

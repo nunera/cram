@@ -49,7 +49,7 @@
 	});
 
 	const held = $derived(drag.held ? courses.find((c) => c.id === drag.held?.courseId) : undefined);
-	const duration = $derived(reducedMotion() ? 0 : 220);
+	const duration = $derived(reducedMotion() ? 0 : 160);
 	const aimedAt = (kind: 'course' | 'folder', id: string) => drag.over?.kind === kind && 'id' in drag.over && drag.over.id === id && drag.held?.courseId !== id;
 </script>
 
