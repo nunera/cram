@@ -5,10 +5,23 @@
 
 const GREEK = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'varepsilon', 'zeta', 'eta', 'theta', 'vartheta', 'iota', 'kappa', 'lambda', 'mu', 'nu', 'xi', 'pi', 'rho', 'sigma', 'tau', 'upsilon', 'phi', 'varphi', 'chi', 'psi', 'omega'];
 
-/** LaTeX commands read as words; a trailing space keeps them apart from what follows. */
+/** What a LaTeX command (its name) or a sign is called. */
 const WORDS: Record<string, string> = {
-	cdot: 'times',
-	times: 'times',
+	'=': 'equals',
+	'+': 'plus',
+	'-': 'minus',
+	'<': 'is less than',
+	'>': 'is greater than',
+	'<=': 'is at most',
+	'>=': 'is at least',
+	'*': 'times',
+	'/': 'over',
+	'!': 'factorial',
+	"'": 'prime',
+	"''": 'double prime',
+	"'''": 'triple prime',
+	'~': '',
+	'%': 'percent',
 	div: 'divided by',
 	pm: 'plus or minus',
 	le: 'is at most',
@@ -18,83 +31,246 @@ const WORDS: Record<string, string> = {
 	ne: 'is not',
 	neq: 'is not',
 	approx: 'is about',
-	to: 'to',
-	rightarrow: 'goes to',
 	Rightarrow: 'implies',
+	Longrightarrow: 'implies',
 	implies: 'implies',
 	iff: 'if and only if',
 	infty: 'infinity',
 	partial: 'partial',
 	nabla: 'del',
-	sum: 'the sum',
-	prod: 'the product',
-	int: 'the integral',
-	iint: 'the double integral',
-	oint: 'the loop integral',
-	lim: 'the limit',
 	in: 'in',
+	cup: 'union',
+	cap: 'intersected with',
+	mid: 'such that',
+	circ: 'composed with',
+	langle: 'the vector',
+	rangle: ',',
 	sin: 'sine',
 	cos: 'cosine',
 	tan: 'tangent',
-	ln: 'log',
-	log: 'log',
+	sec: 'secant',
+	csc: 'cosecant',
+	cot: 'cotangent',
+	arcsin: 'arc sine',
+	arccos: 'arc cosine',
+	arctan: 'arc tangent',
+	ln: 'natural log',
 	exp: 'e to the',
 	dots: 'and so on',
 	ldots: 'and so on',
-	cdots: 'and so on',
-	circ: 'degrees',
-	Delta: 'delta'
+	cdots: 'and so on'
 };
 
 /** Commands that only shape the maths and say nothing. */
 const SILENT: Record<string, true> = Object.fromEntries(
-	['left', 'right', 'big', 'Big', 'bigg', 'Bigg', 'displaystyle', 'textstyle', 'quad', 'qquad', 'langle', 'rangle', 'mathbf', 'mathrm', 'mathit', 'boldsymbol', 'operatorname', 'limits', ',', ';', '!', ' '].map((c) => [c, true])
+	[
+		...['left', 'right', 'big', 'Big', 'bigg', 'Bigg', 'bigl', 'bigr', 'Bigl', 'Bigr', 'biggl', 'biggr', 'Biggl', 'Biggr', 'limits'],
+		...['displaystyle', 'textstyle', 'quad', 'qquad', 'mathbf', 'mathit', 'mathbb', 'mathcal', 'boldsymbol'],
+		...[',', ';', ':', '>', '!', ' ', '{', '}']
+	].map((c) => [c, true])
 );
 
-const POWERS: Record<string, string> = { '2': 'squared', '3': 'cubed', '-1': 'inverse', T: 'transpose' };
-const power = (p: string) => ` ${Object.hasOwn(POWERS, p) ? POWERS[p] : `to the ${p}`} `;
+/** What is taken over a range or toward something, and said with it. */
+const OPERATORS: Record<string, string> = { int: 'integral', iint: 'double integral', iiint: 'triple integral', oint: 'loop integral', sum: 'sum', prod: 'product', lim: 'limit' };
+const POWERS: Record<string, string> = { '2': 'squared', '3': 'cubed', '-1': 'inverse', T: 'transpose', '*': 'star', '+': 'plus', '-': 'minus', '\\circ': 'degrees', '\\prime': 'prime' };
+/** "enth": a voice spells "nth" out. */
+const ROOTS: Record<string, string> = { '2': 'square', '3': 'cube', n: 'enth' };
+/** The sign on what a limit goes to. */
+const SIDES: Record<string, string> = { '+': 'from the right', '-': 'from the left', '\\pm': 'from either side' };
+/** A table's own word for `key` (`\constructor` is no word of ours). */
+const word = (table: Record<string, string>, key: string) => (Object.hasOwn(table, key) ? table[key] : undefined);
 
-/** One LaTeX expression as words. */
+const BAR = /^(?:\\?\||\\[lr]?[vV]ert)$/;
+const VECTOR = /\\(?:mathbf|boldsymbol|vec|langle)/;
+/** Upright words whole (`\text{for }`), a command, a run of primes, a two-character sign, spaces, or one character. */
+const TOKEN = /\\(?:text[a-z]*|mathrm|operatorname)\*?\s*\{[^{}]*\}|\\[a-zA-Z]+|'+|[<>]=|\s+|\\?[^]/g;
+
+/** The words of a part that others follow, with a pause after several terms: "x plus 1, over 2". */
+function part(tex: string): string {
+	const words = mathWords(tex);
+	return / (?:plus|minus|times|over|of|from|to the) /.test(words) ? `${words},` : words;
+}
+
+/**
+ * One LaTeX expression as words, read once from left to right; what a command takes is read the same way. A comma is
+ * a pause: it says where a fraction, a root or a power ends, so `\frac1x+1` ("1 over x, plus 1") is not heard as
+ * `\frac1{x+1}` ("1 over x plus 1").
+ */
 export function mathWords(tex: string): string {
-	let s = ` ${tex} `.replace(/\\lim\s*_\s*\{([^{}]*)\}/g, ' the limit as $1 of ');
-	// structures, innermost first so nesting reads in order
-	for (let i = 0; i < 8; i++) {
-		const before = s;
-		s = s
-			.replace(/\\[dt]?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, ' $1 over $2 ')
-			.replace(/\\sqrt\s*\[([^\]]*)\]\s*\{([^{}]*)\}/g, ' the $1th root of $2 ')
-			.replace(/\\sqrt\s*\{([^{}]*)\}/g, ' the square root of $1 ')
-			.replace(/\\vec\s*\{([^{}]*)\}/g, ' vector $1 ')
-			.replace(/\\hat\s*\{([^{}]*)\}/g, ' $1 hat ')
-			.replace(/\\bar\s*\{([^{}]*)\}/g, ' $1 bar ')
-			.replace(/\\(?:text|textbf|mathrm|mathbf|mathit|operatorname|boldsymbol)\s*\{([^{}]*)\}/g, ' $1 ')
-			.replace(/\^\s*\{\s*([^{}]*?)\s*\}/g, (_, p: string) => power(p))
-			.replace(/_\s*\{([^{}]*)\}/g, ' sub $1 ');
-		if (s === before) break;
+	const t = tex.match(TOKEN) ?? [];
+	let i = 0;
+	let said = '';
+	/** what was just read, spaces and shapes aside */
+	let last = '';
+	/** in a function given in pieces: what follows `&` is when a piece holds */
+	let pieces = false;
+	/** a variable goes to what is being read: a sign on that is a side */
+	let toward = false;
+
+	const add = (words: string) => {
+		said += ` ${words} `;
+	};
+	const next = () => {
+		while (/^\s/.test(t[i] ?? '')) i++;
+		return t[i] ?? '';
+	};
+	/** What a command or a script takes, as written: what its braces hold, or the one symbol after it. */
+	const arg = (open = '{', close = '}') => {
+		if (next() !== open) return t[i++] ?? '';
+		const from = ++i;
+		for (let deep = 1; i < t.length; i++) {
+			if (t[i] === open) deep++;
+			else if (t[i] === close && --deep === 0) return t.slice(from, i++).join('').trim();
+		}
+		return t.slice(from).join('');
+	};
+	/** What is written under and over what was just read, in either order. */
+	const bounds = () => {
+		let under = '';
+		let over = '';
+		for (let k = next(); k === '_' || k === '^' || k === '\\limits'; k = next()) {
+			i++;
+			if (k === '_') under = part(arg());
+			else if (k === '^') over = part(arg());
+		}
+		return { under, over };
+	};
+
+	while (i < t.length) {
+		const s = t[i++];
+		const name = s[0] === '\\' ? s.slice(1) : '';
+		if (/^\s/.test(s) || Object.hasOwn(SILENT, name)) {
+			said += ' ';
+			// `\right.` closes with nothing
+			if ((name === 'left' || name === 'right') && next() === '.') i++;
+			continue;
+		}
+		const before = last;
+		last = s;
+		if (BAR.test(s)) {
+			if (next() === '_') {
+				const { under, over } = bounds();
+				add(over ? `from ${under} to ${over}` : `at ${under}`);
+				continue;
+			}
+			let end = i;
+			for (let deep = 0; end < t.length && (deep || !BAR.test(t[end])); end++) deep += Number(t[end] === '{') - Number(t[end] === '}');
+			if (end === t.length) continue;
+			const inside = t.slice(i, end).join('');
+			// in `||x| - 1|` the outer bar opens here, and says nothing where it closes
+			if (inside) i = end + 1;
+			add(`the ${s === '\\|' || VECTOR.test(inside) ? 'magnitude' : 'absolute value'} of ${inside && `${mathWords(inside)},`}`);
+			continue;
+		}
+		switch (s) {
+			case '{':
+				i--;
+				last = arg();
+				add(mathWords(last));
+				break;
+			case '^': {
+				const p = arg();
+				const known = (toward && word(SIDES, p)) || word(POWERS, p);
+				// a number is heard for what it is, unless a factor follows: x^4y is not x^{4y}
+				const pause = !/^\d+$/.test(p) || /^[\w\\(]/.test(next()) ? ',' : '';
+				add(known ?? `to the ${mathWords(p).replace(/^the /, '')}${pause}`);
+				break;
+			}
+			case '_': {
+				const n = part(arg());
+				add(/^[a-zA-Z]$/.test(n) && /^[+-]$/.test(next()) ? `sub ${n},` : `sub ${n}`);
+				break;
+			}
+			case '(':
+				// a function of what the brackets hold, not a product: f(…), y′(…), f⁻¹(…), or any letter with one symbol in them
+				if (/^(?:[fghFGHO]|'+)$/.test(before) || /(?<![a-zA-Z])[fghFGH]\s+inverse\s*$/.test(said) || (/^[a-zA-Z]$/.test(before) && t[i + 1] === ')')) add('of');
+				said += s;
+				break;
+			case ']':
+				said += s;
+				if (next() === '_') {
+					const { under, over } = bounds();
+					add(over ? `from ${under} to ${over}` : `sub ${under}`);
+				}
+				break;
+			case '\\frac':
+			case '\\dfrac':
+			case '\\tfrac':
+				add(`${part(arg())} over ${mathWords(arg())},`);
+				break;
+			case '\\binom':
+				add(`${part(arg())} choose ${mathWords(arg())},`);
+				break;
+			case '\\sqrt': {
+				const n = next() === '[' ? arg('[', ']') : '2';
+				add(`the ${word(ROOTS, n) ?? `${mathWords(n)}th`} root of ${mathWords(arg())},`);
+				break;
+			}
+			case '\\vec':
+				add(`vector ${mathWords(arg())}`);
+				break;
+			case '\\hat':
+			case '\\bar':
+				add(`${mathWords(arg())} ${name}`);
+				break;
+			case '\\log':
+				if (next() === '_') {
+					i++;
+					add(`log base ${part(arg())} of`);
+				} else add('log');
+				break;
+			case '\\to':
+			case '\\rightarrow':
+				toward = /^[a-z]$/.test(before) || GREEK.includes(before.slice(1));
+				add('goes to');
+				break;
+			case '\\cdot':
+			case '\\times': {
+				const vectors = /^\s*\(?d?\\(?:mathbf|boldsymbol|vec|langle)/.test(t.slice(i, i + 4).join(''));
+				add(!vectors ? 'times' : name === 'cdot' ? 'dot' : 'cross');
+				break;
+			}
+			case '\\begin':
+				pieces = arg() === 'cases';
+				break;
+			case '\\end':
+				arg();
+				break;
+			case '&':
+				add(pieces && !next().startsWith('\\text') ? 'when' : '');
+				break;
+			case '\\\\':
+				// `\\[6pt]`: how far down the next line starts
+				if (t[i] === '[') arg('[', ']');
+				add(';');
+				break;
+			default: {
+				const operator = word(OPERATORS, name);
+				const upright = /^\\\w+\*?\s*\{([^]*)\}$/.exec(s);
+				if (operator) {
+					const { under, over } = bounds();
+					add(`the ${operator}${!under ? '' : name === 'lim' ? ` as ${under}` : over ? ` from ${under} to ${over}` : ` over ${under}`} of`);
+				} else if (upright) add(upright[1]);
+				else if (GREEK.includes(name.toLowerCase())) add(name.toLowerCase().replace(/^var/, ''));
+				else if (name) add(word(WORDS, name) ?? name);
+				else if (Object.hasOwn(WORDS, s)) add(WORDS[s]);
+				// letters side by side are a product or a differential: "d y", not "die"
+				else said += /^[a-zA-Z]$/.test(s) && /^[a-zA-Z]$/.test(before) ? ` ${s}` : s;
+			}
+		}
 	}
-	s = s
-		.replace(/\^\s*(-?\d+|\w)/g, (_, p: string) => power(p))
-		.replace(/_\s*(\w)/g, ' sub $1 ')
-		.replace(/\\([a-zA-Z]+|[,;! ])/g, (_, c: string) => {
-			if (Object.hasOwn(SILENT, c)) return ' ';
-			if (Object.hasOwn(WORDS, c)) return ` ${WORDS[c]} `;
-			if (GREEK.includes(c.toLowerCase())) return ` ${c.toLowerCase().replace(/^var/, '')} `;
-			return ` ${c} `;
-		})
-		.replace(/\s*<=\s*/g, ' is at most ')
-		.replace(/\s*>=\s*/g, ' is at least ')
-		.replace(/\s*=\s*/g, ' equals ')
-		.replace(/\s*\+\s*/g, ' plus ')
-		.replace(/(\S)\s*-\s*/g, '$1 minus ')
-		.replace(/(^|\s)-\s*/g, '$1minus ')
-		.replace(/\s*<\s*/g, ' is less than ')
-		.replace(/\s*>\s*/g, ' is greater than ')
-		.replace(/\s*\*\s*/g, ' times ')
-		.replace(/\s*\/\s*/g, ' over ')
-		.replace(/!/g, ' factorial ')
-		.replace(/[{}&\\|]/g, ' ')
-		.replace(/\s*,\s*/g, ', ');
-	return s.replace(/\s+/g, ' ').trim();
+	return (
+		said
+			.replace(/\s+/g, ' ')
+			.replace(/(?<=[([]) | (?=[)\]])/g, '')
+			.replace(/[\s,]*([,;])[\s,]*/g, '$1 ')
+			// a bracket, a stop or a relation ends a part by itself
+			.replace(/, (?=[)\]])/g, '')
+			.replace(/[\s,]+([.:])(?!\d)/g, '$1')
+			.replace(/, (?=(?:equals|is|goes to|implies|if and) )/g, ' ')
+			.replace(/(?:[\s,;]|\bof)+$/, '')
+			.trim()
+	);
 }
 
 /** A message's Markdown and maths as one plain string to speak. */

@@ -4,23 +4,31 @@
  * character it reached (`wordAt`; Piper's from how far through its clip it is).
  */
 
-/** One word on screen: what the voice says for it, and whether a block (a paragraph, a list item) ends with it. */
-export type Spoken = { spoken: string; end?: boolean };
+/**
+ * One word on screen: what the voice says for it, whether a block (a paragraph, a list item) ends with it, and whether
+ * it touches the word before it (the comma after a formula).
+ */
+export type Spoken = { spoken: string; end?: boolean; glued?: boolean };
 export type Layout = { text: string; starts: number[] };
 
-/** The words as one text, single spaces between; a block ending without a stop gets one, so the voice pauses. */
+/** The words as one text, single spaces between those that don't touch; a block ending without a stop gets one, so the voice pauses. */
 export function layout(words: readonly Spoken[]): Layout {
 	let text = '';
 	const starts: number[] = [];
 	for (const w of words) {
 		const said = w.spoken.trim();
-		const at = text ? text.length + 1 : 0;
-		starts.push(at);
+		const gap = text && !w.glued ? ' ' : '';
+		starts.push(text.length + gap.length);
 		if (!said) continue;
-		text = text ? `${text} ${said}` : said;
+		text += gap + said;
 		if (w.end && !/[.!?:;,]$/.test(said)) text += '.';
 	}
 	return { text, starts };
+}
+
+/** How many words the voice says for word `i` on screen: one for most, a formula's every one. */
+export function saidFor({ text, starts }: Layout, i: number): number {
+	return text.slice(starts[i], starts[i + 1]).trim().split(' ').length;
 }
 
 /** The word holding character `at` of the text (the space after a word is still that word's); -1 before the first. */

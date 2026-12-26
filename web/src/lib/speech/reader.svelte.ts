@@ -2,18 +2,19 @@
  * Read it to me (a comfort setting): one message or lesson at a time read aloud from what is on screen, the word
  * being read lit with the CSS Custom Highlight API (`::highlight(cram-reading)`, so the page's own markup is never
  * touched). The words come from the rendered message: each word of its text, each formula as one word spoken the way
- * the Cat tutor says maths (speakable.ts `mathWords`), code blocks and pictures skipped. The voice is the Cat's
- * (voice.ts: Piper, else the browser's); without sound the words light up by a silent clock at a reading pace.
+ * the Cat tutor says maths (speakable.ts `mathWords`), code blocks, pictures and a figure's labels skipped. The voice
+ * is the Cat's (voice.ts: Piper, else the browser's); without sound the words light up by a silent clock at a
+ * reading pace.
  */
 import { mathWords } from './speakable.ts';
 import { Voice } from './voice.ts';
-import { layout, wordAt, type Layout, type Spoken } from './words.ts';
+import { layout, saidFor, wordAt, type Layout, type Spoken } from './words.ts';
 
-/** the silent clock: one word in this long, about a voice's own pace */
+/** the silent clock: one spoken word in this long, about a voice's own pace */
 const WORD_MS = 330;
 const HIGHLIGHT = 'cram-reading';
-/** elements read as nothing */
-const SKIP: Record<string, true> = { NAV: true, PRE: true, SVG: true, BUTTON: true, SCRIPT: true, STYLE: true, IMG: true, CANVAS: true, TEXTAREA: true, INPUT: true, SELECT: true, KBD: true };
+/** elements read as nothing; the heading of a part of the notes is a button (it folds the part), and is read */
+const SKIP = 'nav, pre, svg, button:not([data-part-toggle]), script, style, img, canvas, textarea, input, select, kbd, br, [data-read-skip]';
 const BLOCK = 'p, li, h1, h2, h3, h4, h5, h6, blockquote, td, th, dd, dt, figcaption, .katex-display';
 
 /** Each word on screen as a range over the page, with what the voice says for it. */
@@ -21,21 +22,28 @@ function words(root: HTMLElement): { ranges: Range[]; spoken: Spoken[] } {
 	const ranges: Range[] = [];
 	const spoken: Spoken[] = [];
 	let block: Element | null = null;
-	const add = (r: Range, said: string, from: Node) => {
+	/** what the next word would touch: a formula, text that ran right up to it, or nothing (a space, something skipped) */
+	let beside: 'formula' | 'text' | null = null;
+	const add = (r: Range, said: string, from: Node, touches: boolean) => {
 		const b = (from instanceof Element ? from : from.parentElement)?.closest(BLOCK) ?? null;
 		if (spoken.length && b !== block) spoken[spoken.length - 1].end = true;
-		block = b;
 		ranges.push(r);
-		spoken.push({ spoken: said });
+		spoken.push({ spoken: said, glued: touches && b === block });
+		block = b;
 	};
 	const walk = (n: Node) => {
-		if (n instanceof HTMLElement || n instanceof SVGElement) {
-			if (Object.hasOwn(SKIP, n.tagName.toUpperCase()) || n.dataset?.readSkip !== undefined) return;
-			if (n.classList.contains('katex')) {
-				const tex = n.querySelector('annotation[encoding="application/x-tex"]')?.textContent ?? '';
+		if (n instanceof Element) {
+			if (n.matches(SKIP)) {
+				beside = null;
+				return;
+			}
+			// a formula as it was written (markdown.ts): what is drawn can't be read back
+			const tex = n.getAttribute('data-tex');
+			if (tex !== null) {
 				const r = document.createRange();
 				r.selectNode(n);
-				add(r, mathWords(tex), n);
+				add(r, mathWords(tex), n, beside === 'text');
+				beside = 'formula';
 				return;
 			}
 			for (const c of n.childNodes) walk(c);
@@ -45,8 +53,9 @@ function words(root: HTMLElement): { ranges: Range[]; spoken: Spoken[] } {
 				const r = document.createRange();
 				r.setStart(n, m.index);
 				r.setEnd(n, m.index + m[0].length);
-				add(r, m[0], n);
+				add(r, m[0], n, m.index === 0 && beside === 'formula');
 			}
+			if (text) beside = /\s$/.test(text) ? null : 'text';
 		}
 	};
 	walk(root);
@@ -122,21 +131,22 @@ class Reader {
 		if (typeof CSS !== 'undefined' && CSS.highlights) CSS.highlights.delete(HIGHLIGHT);
 	}
 
-	/** The silent clock from the word now: a word at a time; `ends` stops the reading at the last word. */
+	/** The silent clock from the word now, a formula for as long as its words take; `ends` stops the reading at the last word. */
 	#tick(ends: boolean) {
 		this.#stopClock();
 		this.#clockWanted = true;
 		this.#clockEnds = ends;
-		const last = this.#ranges.length - 1;
-		this.#clock = window.setInterval(() => {
-			if (this.word < last) this.#light(this.word + 1);
-			else if (ends) this.stop();
+		this.#clock = window.setTimeout(() => {
+			if (this.word < this.#ranges.length - 1) {
+				this.#light(this.word + 1);
+				this.#tick(ends);
+			} else if (ends) this.stop();
 			else this.#stopClock();
-		}, WORD_MS);
+		}, WORD_MS * saidFor(this.#layout, this.word));
 	}
 
 	#stopClock() {
-		clearInterval(this.#clock);
+		clearTimeout(this.#clock);
 		this.#clock = undefined;
 	}
 

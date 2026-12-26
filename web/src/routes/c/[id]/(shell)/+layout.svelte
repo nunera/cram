@@ -1142,6 +1142,11 @@
 		.rail {
 			display: none;
 		}
+		/* the names on hover sit to the right of the rail's buttons: in the top bar they would hang off the screen,
+		   unseen, and let the whole page slide sideways */
+		.folded [data-tip]::after {
+			content: none;
+		}
 		.area,
 		.shell.strip .area {
 			padding: 6px;

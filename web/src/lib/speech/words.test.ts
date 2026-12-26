@@ -1,7 +1,7 @@
 // node --test: which word on screen a voice is at (words.ts), from the character it reports
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { layout, wordAt } from './words.ts';
+import { layout, saidFor, wordAt } from './words.ts';
 
 test('the words are spoken as one text, each starting where the voice will report it', () => {
 	const l = layout([{ spoken: 'Take' }, { spoken: 'the' }, { spoken: 'slope.' }]);
@@ -21,6 +21,18 @@ test('maths read as several words is still one word on screen', () => {
 	const over = l.text.indexOf('over');
 	assert.equal(wordAt(l.starts, over), 1, 'any spoken word of the maths lights the maths');
 	assert.equal(wordAt(l.starts, l.text.indexOf('grows')), 2);
+});
+
+test('what touches maths on the page touches it aloud: a stop is a pause, “$n$th” one word', () => {
+	const l = layout([{ spoken: 'x squared' }, { spoken: ',', glued: true }, { spoken: 'the' }, { spoken: 'n' }, { spoken: 'th', glued: true }, { spoken: 'term' }]);
+	assert.equal(l.text, 'x squared, the nth term');
+	assert.equal(wordAt(l.starts, l.text.indexOf('the')), 2);
+	assert.equal(wordAt(l.starts, l.text.indexOf('th ')), 4);
+});
+
+test('maths takes as long as its words, for a clock that paces without a voice', () => {
+	const l = layout([{ spoken: 'so' }, { spoken: 'x squared over 2' }, { spoken: ',', glued: true }, { spoken: '' }, { spoken: 'grows' }]);
+	assert.deepEqual([0, 1, 2, 3, 4].map((i) => saidFor(l, i)), [1, 4, 1, 1, 1]);
 });
 
 test('a boundary inside a word, between words or past the end lands on the word it belongs to', () => {
