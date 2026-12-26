@@ -26,7 +26,7 @@
 	 * The agent dock: the course's chats (and views such as Find what you know) as tabs over the one showing. It sits
 	 * on the right of every course screen at one of four sizes, remembered per course: closed, a side column (drag its
 	 * edge to any width), half and half with the screen, or the whole screen. Dragging snaps to half near the middle,
-	 * to full near the left and closes near the right edge; the buttons in its bar pick a size directly. Every chat of
+	 * to full near the left and closes near the right edge; the buttons in its bar do each directly. Every chat of
 	 * the course is one click away in All chats, where many can be ticked and deleted at once. + opens a new chat at
 	 * once (a draft until its first message, NewChatView). On phones it is a full-screen layer. `focus` (Focus mode, a tutor
 	 * lesson filling the screen): the bar holds only the lesson's name and Show everything, which calls it.
@@ -233,7 +233,7 @@
 					>
 				{/each}
 			</div>
-			<button type="button" class="dx-icon back" aria-label="Back to the course" title="Back" onclick={() => ui.dock.close(store.id)}><X /></button>
+			<button type="button" class="dx-icon close" aria-label="Close the dock" title="Close (press / to open it again)" onclick={() => ui.dock.close(store.id)}><X /></button>
 		</header>
 	{/if}
 
@@ -485,7 +485,7 @@
 		border-inline-start: 1px solid var(--dx-line);
 	}
 	.size,
-	.back {
+	.close {
 		inline-size: 28px;
 		block-size: 28px;
 	}
@@ -496,9 +496,6 @@
 	.size :global(svg) {
 		inline-size: 15px;
 		block-size: 15px;
-	}
-	.back {
-		display: none;
 	}
 	.body {
 		position: relative;
@@ -591,9 +588,6 @@
 		.edge,
 		.sizes {
 			display: none;
-		}
-		.back {
-			display: inline-grid;
 		}
 		.pick-word {
 			display: none;
