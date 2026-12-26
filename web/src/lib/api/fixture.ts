@@ -95,6 +95,8 @@ import type {
 } from './bindings.ts';
 import { DAY, HOUR, MIN, dayKey, startOfToday } from '../format.ts';
 import { ancestors, clozeAnswers, defaultQuizConfig, sameAnswer, topoOrder } from '../model.ts';
+import { placed } from '../placement.ts';
+import { tally } from '../quizflags.ts';
 import { createTogether } from './fixture-together.ts';
 import { noVoice } from '../components/voice/voice.ts';
 
@@ -1104,8 +1106,6 @@ type Db = {
 	checkpoints: { unitId: string; score: number; passed: boolean; at: number }[];
 	/** Units whose priming questions are written, per course. */
 	banked: Map<string, Set<string>>;
-	/** Quizzes that are Prove it checks (the server's `prove_it` flag). */
-	proveIts: Set<string>;
 	/** Cards seeded as known by priming and not reviewed since: reset if Prove it fails. */
 	seeded: Set<string>;
 	/** When each course's map was last built (a builder's reply), as the server keeps it. */
@@ -2238,7 +2238,6 @@ function seed(): Db {
 		],
 		// MATH 251's questions were written when it was primed; MATH 253's are written when Start is pressed
 		banked: new Map([[course.id, new Set(units.map((u) => u.id))]]),
-		proveIts: new Set([proveIt.id]),
 		seeded: new Set(),
 		// MATH 251's map was built right after its five sources went in
 		mapBuilt: new Map([[course.id, t - 22 * DAY + 10 * MIN]])
@@ -2387,6 +2386,8 @@ export function createFixture(): Api {
 		const t = now();
 		const us = unitsOf(cid);
 		const pre = prereqsOf(cid);
+		// as cram-core: with the pretest off, what you already knew is out of use
+		const known = (u: Unit | undefined) => c.settings.pretest !== false && knownUnproven(u);
 		const target = c.settings.targetRetention;
 		const base = new Map<string, UnitStatus>();
 		const out: UnitState[] = [];
@@ -2400,10 +2401,10 @@ export function createFixture(): Api {
 			const rExam = c.examAt && reviewed.length ? reviewed.reduce((s, x) => s + recall(x.memory, c.examAt!), 0) / reviewed.length : null;
 			const best = Math.max(0, ...db.checkpoints.filter((k) => k.unitId === uid).map((k) => k.score));
 			// a unit the learner knows (not proven yet) counts as done for what builds on it
-			const blockedBy = pre.filter((p) => p.to === uid && !['mastered', 'fading'].includes(base.get(p.from) ?? 'locked') && !knownUnproven(us.find((x) => x.id === p.from))).map((p) => p.from);
+			const blockedBy = pre.filter((p) => p.to === uid && !['mastered', 'fading'].includes(base.get(p.from) ?? 'locked') && !known(us.find((x) => x.id === p.from))).map((p) => p.from);
 			let status: UnitStatus;
 			if (u.masteredAt !== null || u.testedOut) status = r !== null && r < target - 0.1 ? 'fading' : 'mastered';
-			else if (knownUnproven(u)) status = 'ready';
+			else if (known(u)) status = 'known';
 			else if (blockedBy.length && c.settings.gating === 'strict') status = 'locked';
 			else if (u.startedAt !== null || reviewed.length) status = 'learning';
 			else status = 'ready';
@@ -2607,6 +2608,11 @@ export function createFixture(): Api {
 		return r;
 	};
 	const proven = (u: Unit) => u.testedOut || u.masteredAt !== null;
+	/** A level below Known is newer than whatever mastered the unit: it is to learn again, from the start. */
+	function setPrior(u: Unit, prior: Prior | null) {
+		if (prior && prior.level !== 'known' && proven(u)) Object.assign(u, { masteredAt: null, testedOut: false, startedAt: null });
+		u.prior = prior;
+	}
 	const openRun = (cid: string) => [...runs.values()].find((r) => r.s.courseId === cid && ['preparing', 'ready', 'failed'].includes(r.s.status));
 
 	function descendants(pre: Prereq[], id: string): string[] {
@@ -2634,7 +2640,8 @@ export function createFixture(): Api {
 	function learningMinutes(cid: string, levels?: Map<string, Familiarity | null>): number {
 		let m = 0;
 		for (const u of unitsOf(cid)) {
-			if (proven(u)) continue;
+			const listed = levels?.get(u.id) ?? 'known';
+			if (proven(u) && listed === 'known') continue;
 			const l = levels?.has(u.id) ? levels.get(u.id) : (u.prior?.level ?? null);
 			m += l === 'known' ? 0 : l === 'partial' ? Math.max(10, Math.round(0.4 * u.estMinutes)) : u.estMinutes;
 		}
@@ -2652,13 +2659,16 @@ export function createFixture(): Api {
 		Object.assign(b, { level, settled: true, source, missedObjectives: missed });
 		r.stage.delete(uid);
 	}
-	/** Known spreads to every unsettled prerequisite; New to every unsettled unit built on it. */
+	/** Mastered or tested out, and nothing missed on it in this session. */
+	const holds = (r: Run, uid: string) => belief(r, uid).asked === 0 && proven(db.units.find((u) => u.id === uid)!);
+	/** Known spreads to every unsettled prerequisite; New to every unsettled unit built on it that isn't mastered. */
 	function spread(r: Run, uid: string, level: 'known' | 'new') {
 		const pre = prereqsOf(r.s.courseId);
 		for (const id of level === 'known' ? ancestors(pre, uid) : descendants(pre, uid)) {
 			const b = r.s.beliefs.find((x) => x.unitId === id);
 			if (!b || b.settled || (level === 'known' && r.noKnown.has(id))) continue;
-			settle(r, id, level, 'inferred');
+			if (level === 'new' && holds(r, id)) continue;
+			settle(r, id, level, holds(r, id) ? 'proven' : 'inferred');
 		}
 	}
 
@@ -2723,6 +2733,8 @@ export function createFixture(): Api {
 		const us = unitsOf(cid);
 		if (!us.length) throw new Error('This course has no units yet.');
 		const scope = body.unitIds?.length ? us.filter((u) => body.unitIds!.includes(u.id)) : us;
+		// a course placed before, or units picked by hand, is checked again: what is mastered is asked about too
+		const again = c.priming === 'done' || !!body.unitIds?.length;
 		const mode: PrimingMode = body.mode ?? (db.agent.available ? 'questions' : 'selfSort');
 		const r: Run = {
 			s: {
@@ -2733,7 +2745,7 @@ export function createFixture(): Api {
 				unitIds: scope.map((u) => u.id),
 				beliefs: scope.map((u) =>
 					proven(u)
-						? { unitId: u.id, level: 'known', settled: true, source: 'proven', asked: 0, missedObjectives: [] }
+						? { unitId: u.id, level: 'known', settled: !again, source: 'proven', asked: 0, missedObjectives: [] }
 						: { unitId: u.id, level: null, settled: false, source: 'unreached', asked: 0, missedObjectives: [] }
 				),
 				current: null,
@@ -2747,7 +2759,7 @@ export function createFixture(): Api {
 				createdAt: now()
 			},
 			prev: c.priming,
-			bank: mode === 'questions' ? scope.filter((u) => !proven(u)).flatMap(bankFor) : [],
+			bank: mode === 'questions' ? scope.filter((u) => again || !proven(u)).flatMap(bankFor) : [],
 			asked: new Set(),
 			stage: new Map(),
 			coreObjective: new Map(),
@@ -2819,9 +2831,14 @@ export function createFixture(): Api {
 		r.asked.add(q.id);
 		if (note) r.notes.set(q.id, note);
 		r.s.answered++;
+		const held = holds(r, uid);
 		belief(r, uid).asked++;
 		const coreObj = r.coreObjective.get(uid) ?? q.objective;
-		if (w.dontKnow) {
+		if (held && w.correct) {
+			// it passed its own quiz already: a right answer holds it, however sure
+			settle(r, uid, 'known', 'proven');
+			if (q.tier === 'core' && (w.sure ?? 0) >= 8) spread(r, uid, 'known');
+		} else if (w.dontKnow) {
 			settle(r, uid, 'new', 'asked');
 			spread(r, uid, 'new');
 		} else if (w.notSure) {
@@ -2923,11 +2940,16 @@ export function createFixture(): Api {
 		const readyDay = (p: Plan) => (c.examAt ? ([...p.days].reverse().find((d) => d.items.some((i) => ['learn', 'checkpoint', 'proveIt'].includes(i.kind)))?.day ?? null) : null);
 		const before = readyDay(plan(cid));
 		const scope = unitsOf(cid).filter((u) => r.s.unitIds.includes(u.id));
+		const back: string[] = [];
 		for (const u of scope) {
-			if (proven(u)) continue;
 			const b = belief(r, u.id);
-			u.prior = b.settled && b.level ? { level: b.level, source: b.source, missedObjectives: b.missedObjectives, at: t } : { level: 'new', source: 'unreached', missedObjectives: [], at: t };
-			if (u.prior.level !== 'known') continue;
+			if (proven(u)) {
+				// only a miss on it, or the learner's own word, takes back what a quiz proved
+				if (b.level === 'known' || b.source === 'proven' || b.source === 'unreached') continue;
+				back.push(u.id);
+			}
+			setPrior(u, b.settled && b.level ? { level: b.level, source: b.source, missedObjectives: b.missedObjectives, at: t } : { level: 'new', source: 'unreached', missedObjectives: [], at: t });
+			if (u.prior?.level !== 'known') continue;
 			// a known unit's cards come back spaced, as after one Good review today, not daily
 			for (const card of db.cards)
 				if (card.unitId === u.id && card.memory.reps === 0) {
@@ -2957,7 +2979,6 @@ export function createFixture(): Api {
 				error: ''
 			};
 			db.quizzes.push(q);
-			db.proveIts.add(q.id);
 			proveItQuizId = q.id;
 			void wait(1500).then(() => {
 				q.questions = known.flatMap((u) =>
@@ -2976,7 +2997,7 @@ export function createFixture(): Api {
 		emit({ type: 'graphChanged', courseId: cid });
 		emit({ type: 'cardsChanged', courseId: cid, unitId: null });
 		emit({ type: 'planChanged', courseId: cid });
-		return clone({ session: r.s, ...counts, confidentMisses: r.misses, proveItQuizId, readyBefore: before, readyAfter: readyDay(plan(cid)) });
+		return clone({ session: r.s, ...counts, back, confidentMisses: r.misses, proveItQuizId, readyBefore: before, readyAfter: readyDay(plan(cid)) });
 	}
 
 	/** Prove it's settings: a placement check, no feedback until the end, the course's mastery bar. */
@@ -2995,23 +3016,27 @@ export function createFixture(): Api {
 		instructions: ''
 	});
 
-	/** Prove it is graded per unit: passed units are tested out; the rest become refreshers on what was missed. */
-	function gradeProveIt(q: Quiz) {
-		let all = true;
+	/**
+	 * A placement (Prove it too) decides each unit it asked about: passed units are tested out; the rest become
+	 * refreshers on what was missed, even if they were mastered.
+	 */
+	function gradePlacement(q: Quiz) {
+		const { counted } = tally(q);
+		const { out } = placed(q);
 		for (const uid of q.config.unitIds) {
 			const u = db.units.find((x) => x.id === uid);
-			if (!u) continue;
-			const qs = q.questions.filter((x) => x.unitId === uid);
+			const qs = counted.filter((x) => x.unitId === uid);
+			if (!u || !qs.length) continue;
 			const scores = qs.map((x) => q.answers.find((a) => a.questionId === x.id)?.score ?? 0);
-			const score = scores.length ? scores.reduce((s, x) => s + x, 0) / scores.length : 0;
-			if (score >= q.config.passMark) {
+			const score = scores.reduce((s, x) => s + x, 0) / scores.length;
+			db.checkpoints.push({ unitId: uid, score, passed: out.includes(uid), at: now() });
+			if (out.includes(uid)) {
+				if (proven(u)) continue;
 				u.testedOut = true;
 				u.prior = { level: 'known', source: 'proven', missedObjectives: [], at: now() };
-				db.checkpoints.push({ unitId: uid, score, passed: true, at: now() });
 			} else {
-				all = false;
-				const missed = [...new Set(qs.filter((_, i) => (scores[i] ?? 0) < 1).map((x) => x.objective))];
-				u.prior = { level: 'partial', source: 'asked', missedObjectives: missed, at: now() };
+				const missed = [...new Set(qs.filter((_, i) => scores[i] < 1).map((x) => x.objective))];
+				setPrior(u, { level: 'partial', source: 'proven', missedObjectives: missed, at: now() });
 				for (const card of db.cards)
 					if (card.unitId === uid && db.seeded.has(card.id) && card.memory.reps === 1) {
 						card.memory = { phase: 'new', stability: 0, difficulty: 0, due: now(), lastReview: null, reps: 0, lapses: 0 };
@@ -3019,7 +3044,6 @@ export function createFixture(): Api {
 					}
 			}
 		}
-		q.passed = all;
 		emit({ type: 'graphChanged', courseId: q.courseId });
 		emit({ type: 'cardsChanged', courseId: q.courseId, unitId: null });
 		emit({ type: 'planChanged', courseId: q.courseId });
@@ -3516,13 +3540,12 @@ export function createFixture(): Api {
 			if (q.status === 'grading') seedSureMisses(q);
 			q.status = 'done';
 			q.passed = q.score >= q.config.passMark;
-			if (db.proveIts.has(q.id)) gradeProveIt(q);
-			else if (q.passed && (q.config.kind === 'checkpoint' || q.config.kind === 'placement')) {
+			if (q.config.kind === 'placement') gradePlacement(q);
+			else if (q.passed && q.config.kind === 'checkpoint') {
 				for (const uid of q.config.unitIds) {
 					const u = db.units.find((x) => x.id === uid);
 					if (!u) continue;
-					if (q.config.kind === 'checkpoint') u.masteredAt = now();
-					else u.testedOut = true;
+					u.masteredAt = now();
 					db.checkpoints.push({ unitId: uid, score: q.score, passed: true, at: now() });
 				}
 				emit({ type: 'graphChanged', courseId: q.courseId });
@@ -4966,7 +4989,7 @@ export function createFixture(): Api {
 			const u = db.units.find((x) => x.id === uid);
 			if (!u) throw new Error('That unit no longer exists.');
 			// by hand: Known still needs Prove it; a refresher keeps the objectives it already had
-			u.prior = b.level === null ? null : { level: b.level, source: 'selfRated', missedObjectives: b.level === 'partial' && u.prior?.level === 'partial' ? u.prior.missedObjectives : [], at: now() };
+			setPrior(u, b.level === null ? null : { level: b.level, source: 'selfRated', missedObjectives: b.level === 'partial' && u.prior?.level === 'partial' ? u.prior.missedObjectives : [], at: now() });
 			emit({ type: 'graphChanged', courseId: u.courseId });
 			emit({ type: 'planChanged', courseId: u.courseId });
 			return clone(u);

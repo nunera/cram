@@ -101,14 +101,16 @@ fn reachable(prereqs: &[Prereq], start: &str, dir: Direction) -> Vec<Id> {
 
 /// Status, mastery and card counts of every unit (in `view.units` order). See "Unit status rules".
 ///
-/// A unit whose prior is Known (and not yet proven) satisfies its dependents' gating and stays Ready until the
-/// Prove it check passes; Partial, New and never-primed units follow the usual rules.
+/// A unit whose prior is Known (and not yet proven) satisfies its dependents' gating and is Known until the Prove it
+/// check passes; Partial, New and never-primed units follow the usual rules, and so does every unit while the
+/// course's pretest is off, as in the plan.
 pub fn unit_states(view: &CourseView, clock: Clock) -> Vec<UnitState> {
     let view = &view.studied();
     let target = view.course.settings.target_retention;
     let exam = view.course.exam_at;
     let p = view.params();
     let mastered = |u: &Unit| u.mastered_at.is_some() || u.tested_out;
+    let known = |u: &Unit| view.course.settings.pretest && known_unproven(u);
     let units_by_id: HashMap<&str, &Unit> = view.units.iter().map(|u| (u.id.as_str(), u)).collect();
 
     view.units
@@ -130,17 +132,17 @@ pub fn unit_states(view: &CourseView, clock: Clock) -> Vec<UnitState> {
                 .iter()
                 .filter(|p| p.to == unit.id)
                 .filter_map(|p| units_by_id.get(p.from.as_str()))
-                .filter(|from| !mastered(from) && !known_unproven(from))
+                .filter(|from| !mastered(from) && !known(from))
                 .map(|from| from.id.clone())
                 .collect();
 
             let status = if mastered(unit) {
                 if recall.is_some_and(|r| r < target - 0.1) { UnitStatus::Fading } else { UnitStatus::Mastered }
-            } else if known_unproven(unit) {
-                UnitStatus::Ready
+            } else if known(unit) {
+                UnitStatus::Known
             } else if !blocked_by.is_empty() && view.course.settings.gating == Gating::Strict {
                 UnitStatus::Locked
-            } else if unit.started_at.is_some() || !reviewed.is_empty() {
+            } else if unit.started_at.is_some() || !recalled.is_empty() {
                 UnitStatus::Learning
             } else {
                 UnitStatus::Ready
@@ -357,7 +359,7 @@ mod tests {
             Some(contract::Prior { level, source: contract::PriorSource::Asked, missed_objectives: vec![], at: NOW })
         };
         let mut units = vec![unit("a", "M", 2, NOW), unit("b", "M", 2, NOW + 1)];
-        // Its never-reviewed cards were seeded into review: still Ready, not Learning.
+        // Its never-reviewed cards were seeded into review: Known, not Learning.
         let cards = vec![reviewed_card("a1", "a", 2.3, 0.0)];
         let prereqs = [edge("a", "b")];
         let with = |units: &[Unit]| {
@@ -372,7 +374,7 @@ mod tests {
         };
         units[0].prior = prior(Familiarity::Known);
         let s = with(&units);
-        assert_eq!(s["a"].status, UnitStatus::Ready);
+        assert_eq!(s["a"].status, UnitStatus::Known, "not Ready: there is nothing left to learn in it");
         assert_eq!(s["b"].status, UnitStatus::Ready);
         assert!(s["b"].blocked_by.is_empty());
 
@@ -388,6 +390,33 @@ mod tests {
         units[0].prior = prior(Familiarity::Known);
         units[0].tested_out = true;
         assert_eq!(with(&units)["a"].status, UnitStatus::Mastered);
+    }
+
+    #[test]
+    fn a_known_unit_is_to_learn_while_the_course_has_its_pretest_off() {
+        let mut course = course(None);
+        course.settings.pretest = false;
+        let mut units = vec![unit("a", "M", 2, NOW), unit("b", "M", 2, NOW + 1)];
+        units[0].prior = Some(contract::Prior {
+            level: Familiarity::Known,
+            source: contract::PriorSource::Asked,
+            missed_objectives: vec![],
+            at: NOW,
+        });
+        let prereqs = [edge("a", "b")];
+        // A card seeded when it was found Known is no study of it.
+        let mut seeded = reviewed_card("a1", "a", 2.3, 2.0);
+        seeded.memory.reps = 1;
+        let s = states(&CourseView {
+            course: &course,
+            units: &units,
+            prereqs: &prereqs,
+            cards: &[seeded],
+            checkpoints: &[],
+            weights: &crate::fsrs::DEFAULT_WEIGHTS,
+        });
+        assert_eq!(s["a"].status, UnitStatus::Ready, "the plan teaches it, so the map has it to learn");
+        assert_eq!(s["b"].status, UnitStatus::Locked);
     }
 
     #[test]
@@ -426,7 +455,7 @@ mod tests {
         let s = with(&units, &cards);
         assert_eq!((s.recall, s.recall_at_exam), (None, None));
         assert!((s.mastery - 0.6 * 0.4).abs() < 1e-12, "only the Prove it score: {}", s.mastery);
-        assert_eq!(s.status, UnitStatus::Ready);
+        assert_eq!(s.status, UnitStatus::Known);
 
         // A tutor session starts the unit but reviews nothing: still no recall.
         units[0].started_at = Some(NOW - DAY);

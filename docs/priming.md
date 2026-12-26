@@ -25,8 +25,9 @@ Existing data must keep working and gain priming:
   Begin, palette), even with progress: the session then only has the unproven rest to ask (mastered and tested-out
   units start settled). For existing courses the question bank is written when the learner presses Start (no silent
   agent spend).
-- Units with real progress are never downgraded by priming: a unit that is mastered or tested out keeps that; cards
-  with `reps > 0` keep their memory. Priming only sets `prior` and seeds cards that were never reviewed.
+- A first session never changes a unit that is mastered or tested out. Checking again asks about those too, and one it
+  finds forgotten is back on the map to learn (§ "Checking again"). Cards with `reps > 0` keep their memory: priming
+  only seeds cards that were never reviewed.
 - Sharing: `prior` and priming sessions are progress, so they're never exported. The question bank can be
   ("Works without AI", `probes.json`, docs/sharing.md). An imported course arrives `NotStarted` (Skipped when taken
   as it is without ready-made questions; started at once with Edit it for me).
@@ -42,8 +43,11 @@ pub struct BankQuestion { pub id: Id, pub unit_id: Id, pub tier: PrimingTier, pu
     pub explanation: String, pub objective: String }
 pub struct Outcome { pub question_id: Id, pub correct: bool, pub confidence: Option<Confidence>, pub dont_know: bool, pub not_sure: bool }
 
-/// Initial beliefs: mastered/tested-out units start settled Known (source Proven); everything else unknown.
+/// Initial beliefs of a first session: mastered/tested-out units start settled Known (source Proven); everything else
+/// unknown.
 pub fn start(view: &CourseView, scope: &[Id]) -> Vec<UnitBelief>;
+/// Initial beliefs for checking again: as `start`, but the Proven units are unsettled, so they are asked about too.
+pub fn check_again(view: &CourseView, scope: &[Id]) -> Vec<UnitBelief>;
 /// Grades a bank question instantly (reuse quiz::auto_grade; Mcq/TrueFalse/Numeric only).
 pub fn grade(q: &BankQuestion, response: &str) -> bool;
 /// Applies one answer and propagates through the prerequisite graph (rules below).
@@ -51,7 +55,8 @@ pub fn update(beliefs: &mut [UnitBelief], view: &CourseView, q: &BankQuestion, o
 /// The next question, or None when every unit in scope is settled or the cap is hit.
 pub fn next(beliefs: &[UnitBelief], view: &CourseView, bank: &[BankQuestion], asked: &[Id]) -> Option<Id>;
 pub fn remaining_estimate(beliefs: &[UnitBelief], view: &CourseView) -> u32;
-/// Final priors: unsettled/unreached units become New with source Unreached.
+/// Final priors: unsettled/unreached units become New with source Unreached; Proven units no answer spoke against are
+/// left out.
 pub fn finish(beliefs: &[UnitBelief], now: Ms) -> Vec<(Id, Prior)>;
 /// Plan learning minutes for a set of priors (used for plan_minutes_before/now).
 pub fn learning_minutes(view: &CourseView, priors: &[(Id, Option<Familiarity>)]) -> u32;
@@ -69,6 +74,8 @@ Rules (per unit, tiers asked in the order Core → Recall or Stretch):
 - **"Not sure"** (seen it, can't answer it; weaker than a wrong answer, stronger than not learned) → Partial, settled,
   missing that question's objective (plus the Core one when it answers the Recall after a Core miss); spreads nowhere.
 - **Sure + wrong** anywhere → recorded as a confident miss; the unit can't be Known from inference.
+- **Mastered or tested out** (as of the answer, however long the session has been open): a right first answer holds it,
+  however sure and whatever the tier; a miss counts as on any unit. Other units' answers never make it New.
 - Inferred units can still be asked if the session has budget, but `next` prefers unasked, unsettled units.
 - `next` picks the unsettled unit maximizing `weight × (1 + unsettled ancestors + unsettled descendants)` (it settles the
   most), ties broken by topo position nearest the middle of its chain, then id; asks that unit's next tier.
@@ -78,7 +85,8 @@ Rules (per unit, tiers asked in the order Core → Recall or Stretch):
 ## Effects of priors (core, used by server)
 
 - `graph::unit_states`: a unit whose prior is `Known` counts as satisfied for gating (its dependents unlock), status
-  `Ready` until the Prove it quiz passes (→ `tested_out = true`, Mastered). `Partial`/`New`: unchanged rules.
+  `Known` until the Prove it quiz passes (→ `tested_out = true`, Mastered), so nothing lists it as left to learn.
+  `Partial`/`New`: unchanged rules.
 - `plan::build`:
   - Course `priming = NotStarted` with ≥ 1 unit that is neither mastered nor tested out: a `Prime` item (10 min,
     not counted toward the fit) first on today, whether or not some units are started or cards reviewed.
@@ -148,14 +156,20 @@ Endpoints (`/api`):
 - **Self-sort**: mode SelfSort (or no agents and no question for any unit in scope): no bank; the session lists
   units; `rate` sets them (source SelfRated). Without agents, questions that exist (a shared course's ready-made ones)
   are still asked; units without any are sorted by hand once nothing is left to ask.
-- **Finish**: write priors for units in scope (skipping mastered/tested-out ones; a unit this session never reached
+- **Checking again** (a whole-course session once priming is Done, or any session on chosen units): mastered and
+  tested-out units are asked about like the rest. One whose question is missed after the quiz that proved it, or that
+  the learner sets below Known by hand (in the session, on its result or with PATCH `/units/:id/prior`), loses
+  `mastered_at` and `tested_out` and counts as not started, so the map and the plan have it to learn again;
+  `PrimingResult.back` lists those a session took back. Never by inference, and never for a unit it didn't reach.
+- **Finish**: write priors for units in scope (mastered and tested-out ones as above; a unit this session never reached
   keeps the level an earlier session or the learner gave it, so stopping a second session early never wipes the
   first), seed Known units' never-reviewed cards, create a `Placement`-kind quiz titled "Prove it" over the Known
   units (2 questions per unit, Immediate feedback off, pass mark = course mastery threshold) via the existing quiz
   writer, and return the result.
-- **Prove it grading is per unit**: on finish of a Prove it quiz (`quizzes.prove_it`), each unit with score ≥
-  threshold → `tested_out = true`, prior source Proven; below → prior Partial with the missed objectives, its seeded
-  cards that are still unreviewed since seeding reset to New.
+- **A placement quiz decides each unit it asked about** (`grade_placement`: Prove it, and any quiz of kind Placement):
+  a unit whose own questions score ≥ the pass mark → `tested_out = true`, prior source Proven; below → prior Partial
+  with the missed objectives, even if it was mastered, its seeded cards that are still unreviewed since seeding reset
+  to New. The whole quiz's score decides no unit, and a unit it asked nothing about stays as it was.
 - **Tutor**: `unit_detail` includes `prior` (level, missed objectives), the unit's confident misses, the priming
   answers with their notes, and the struggling questions; tutor prompt: Partial → teach only the missed objectives,
   then the checkpoint; New with a priming answer → skip the opening probe (it's done); struggling or confident misses
@@ -175,10 +189,11 @@ Endpoints (`/api`):
 - **Always there**: the map's top-right actions hold **Find what you know** (resumes an open session) or, once
   priming is Done, **Check what I still know**. Key `F` on any course screen; the palette lists it with the key.
 - **Where it runs**: a `priming` view in the agent dock (`components/priming/PrimingDock.svelte`), opened at half
-  width so the map shows on the left. The map colours its units by the open session (known, some of it, new, being
-  asked now) and fades the units outside it, with its own legend. The dock's sizes all work: side (compact layout),
-  half, and full screen, which gives the focused one-column layout. There is no separate `/c/[id]/prime` page any
-  more. Closing the dock keeps the session; Find what you know or Continue resumes it.
+  width so the map shows on the left. While it is on screen the map colours its units by the open session (known, some
+  of it, new, being asked now) and fades the units outside it (`mapCells`). The dock's sizes all work: side (compact
+  layout), half, and full screen, which gives the focused one-column layout. There is no separate `/c/[id]/prime` page
+  any more. Closing the dock keeps the session, and the map goes back to where each unit stands; Find what you know or
+  Continue resumes it.
 - **Question slide** (`PrimingQuestion.svelte`): the unit's name and **I'm struggling with this** (a toggle, on for
   every question of a marked unit, "Struggling with this unit"; pressed again it takes the unit's mark off) with the
   ⋯ beside it (**Flag: wrong or unclear**, on both slides; the dock's top line then reads "1 flagged · Undo"), the
@@ -195,15 +210,17 @@ Endpoints (`/api`):
   **Next** (Enter).
 - **Foot**: "About N more", the live line "Plan: 14 h → 8 h 40 min so far", **Good enough, plan with this** at any
   time, and **Stop** (drops the session). Preparing: a Loader and "Writing questions for 26 units…", first question
-  as soon as ready. Once nothing is left to ask, the units in scope are listed with their levels to change any before
-  planning.
+  as soon as ready. Once nothing is left to ask and every unit has its level, the session finishes by itself, so a
+  test taken to the end is always on the map; units left without a level (no questions for them) are listed first, to
+  set by hand before planning.
 - **Self-sort**: the same dock view; each unit with its objectives and Know it / Some / New buttons, in topo order,
   with the same foot.
 - **Result**: in the dock, big numbers in Geist Pixel: how the units sorted, the plan change in one line (+ ready-by
-  dates when there's an exam), "You were sure about these and they were off" with answer + explanation, **Change a
-  unit's level**, **Go to my plan** and **Done**, and, if any Known, "Prove it is on your plan for today/tomorrow".
-  The map keeps showing the priors (knew it / refresher).
-- **Unit page**: its head carries a "knew it" or "struggling" mark; Edit has an **I'm struggling with this** switch
+  dates when there's an exam), the mastered units it put back to learn, "You were sure about these and they were off"
+  with answer + explanation, **Change a unit's level**, **Go to my plan** and **Done**, and, if any Known, "Prove it is
+  on your plan for today/tomorrow". On the map the units found known read Known, their whole card filled; the rest are
+  left to learn, marked refresher when only some of it was missed.
+- **Unit page**: its head carries a "known" or "struggling" mark; Edit has an **I'm struggling with this** switch
   for the whole unit; a unit you knew
   offers **Prove it** as its main step beside Learn; "Check what I still know" (Study) on the unit or its branch
   starts a scoped session beside the map. Quick cram units have no Prove it, Check what I still know or prior.

@@ -232,8 +232,6 @@ fn classic(view: &CourseView, logs: &[ReviewLog], clock: Clock) -> Plan {
         u.started_at.is_some_and(|at| clock.day_number(at) == today)
             && state_of.get(u.id.as_str()).is_some_and(|s| s.status != UnitStatus::Locked)
     };
-    let passed_today =
-        |id: &str| view.checkpoints.iter().any(|r| r.unit_id == id && r.passed && clock.day_number(r.at) == today);
 
     let mut days: Vec<PlanDay> = (0..n_days)
         .map(|i| PlanDay {
@@ -272,7 +270,7 @@ fn classic(view: &CourseView, logs: &[ReviewLog], clock: Clock) -> Plan {
         );
         if d == 0 {
             learn.done = done_today(unit) || started_today(unit);
-            checkpoint.done = done_today(unit) || passed_today(&unit.id);
+            checkpoint.done = done_today(unit);
         }
         days[d].items.extend([learn, checkpoint]);
     }

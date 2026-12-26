@@ -283,6 +283,8 @@ pub enum UnitStatus {
     Locked,
     /// Every prerequisite is mastered; not started.
     Ready,
+    /// The learner knows it, by Find what you know or by hand: nothing left to learn, Prove it still to confirm it.
+    Known,
     /// Started, checkpoint not yet passed.
     Learning,
     /// Checkpoint passed (or tested out) and its cards are holding.
@@ -3373,6 +3375,8 @@ pub struct PrimingResult {
     pub known: u32,
     pub partial: u32,
     pub new: u32,
+    /// Units mastered or tested out until this session found they no longer are: back on the map to learn.
+    pub back: Vec<Id>,
     pub confident_misses: Vec<ConfidentMiss>,
     /// The Prove it quiz covering the Known units (taken from the plan on day 1–2); `None` when nothing is Known.
     pub prove_it_quiz_id: Option<Id>,

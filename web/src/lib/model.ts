@@ -24,6 +24,7 @@ import type {
 export const STATUS_WORD: Record<UnitStatus, string> = {
 	locked: 'Locked',
 	ready: 'Ready',
+	known: 'Known',
 	learning: 'Learning',
 	mastered: 'Mastered',
 	fading: 'Fading'
@@ -32,6 +33,7 @@ export const STATUS_WORD: Record<UnitStatus, string> = {
 export const STATUS_ABOUT: Record<UnitStatus, string> = {
 	locked: 'Waiting on a prerequisite.',
 	ready: 'Everything it needs is in place. Not started.',
+	known: 'You know it already. Pass Prove it and it counts as mastered.',
 	learning: 'Started; the checkpoint is still ahead.',
 	mastered: 'Checkpoint passed and the cards are holding.',
 	fading: 'Was mastered; its cards need a review to hold until the exam.'

@@ -387,6 +387,14 @@ pub fn finalize(quiz: &Quiz) -> (Option<f64>, Option<bool>) {
     (score, passed)
 }
 
+/// A unit's score on its own questions in the quiz: their mean, an unanswered one 0 and flagged ones left out. `None`
+/// when the quiz asked nothing about it. What a placement decides each unit by.
+pub fn unit_score(quiz: &Quiz, unit_id: &str) -> Option<f64> {
+    crate::mean(quiz.questions.iter().filter(|q| q.unit_id == unit_id && counts(quiz, &q.id)).map(|q| {
+        quiz.answers.iter().find(|a| a.question_id == q.id).and_then(|a| a.score).unwrap_or(0.0).clamp(0.0, 1.0)
+    }))
+}
+
 /// How many questions per unit: proportional to unit weight, boosted for low mastery/weak objectives under
 /// Adaptive, plus prerequisites when `include_prereqs` (≈25% of the count). Sums to `config.count`.
 ///

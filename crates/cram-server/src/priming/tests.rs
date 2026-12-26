@@ -282,6 +282,280 @@ async fn a_second_session_stopped_early_keeps_what_the_first_found() {
     assert!(unit_cards(&app, &units[0].id).await.iter().all(|c| c.memory.reps == 1));
 }
 
+/// A quiz of `kind` over the units of `scores`, handed in at `at` with one graded question per score.
+fn handed_in(course: &Course, kind: QuizKind, scores: &[(&Unit, &[f64])], at: Ms) -> Quiz {
+    let mut questions = Vec::new();
+    let mut answers = Vec::new();
+    for (u, unit_scores) in scores {
+        for (i, score) in unit_scores.iter().enumerate() {
+            let id = new_id();
+            questions.push(Question {
+                id: id.clone(),
+                unit_id: u.id.clone(),
+                kind: QuestionKind::Mcq,
+                prompt: "?".into(),
+                choices: vec!["a".into(), "b".into()],
+                answer: "0".into(),
+                tolerance: 0.0,
+                explanation: String::new(),
+                objective: u.objectives[i % u.objectives.len()].clone(),
+                difficulty: 2,
+            });
+            answers.push(Answer {
+                question_id: id,
+                response: if *score > 0.5 { "0" } else { "1" }.into(),
+                confidence: None,
+                sure: None,
+                score: Some(*score),
+                feedback: String::new(),
+                graded_by: GradedBy::Auto,
+                elapsed_ms: 0,
+                note: String::new(),
+                pass: None,
+                card_id: None,
+            });
+        }
+    }
+    let ids = scores.iter().map(|(u, _)| u.id.clone()).collect();
+    Quiz {
+        id: new_id(),
+        course_id: course.id.clone(),
+        title: "Quiz".into(),
+        config: QuizConfig { pass_mark: 0.8, ..cram_core::quiz::default_config(kind, ids, course) },
+        status: QuizStatus::Grading,
+        plan: Vec::new(),
+        flagged: Vec::new(),
+        questions,
+        answers,
+        score: None,
+        passed: None,
+        created_at: at,
+        started_at: Some(at),
+        finished_at: Some(at),
+        error: String::new(),
+    }
+}
+
+/// Settles a handed-in quiz the way the app does.
+async fn settle(app: &Arc<App>, quiz: Quiz) -> Quiz {
+    let id = quiz.id.clone();
+    app.db.call(move |c| db::insert_quiz(c, &quiz)).await.expect("quiz");
+    workers::finish(app, id).await.expect("settle")
+}
+
+const YESTERDAY: Ms = 86_400_000;
+
+/// `unit` passed its checkpoint yesterday.
+async fn master(app: &Arc<App>, course: &Course, unit: &Unit) {
+    settle(app, handed_in(course, QuizKind::Checkpoint, &[(unit, &[1.0, 1.0])], now_ms() - YESTERDAY)).await;
+}
+
+async fn status_on_map(app: &Arc<App>, course_id: &str, unit_id: &str) -> UnitStatus {
+    let g = app.graph(course_id.to_owned()).await.expect("graph");
+    g.states.iter().find(|s| s.unit_id == unit_id).expect("state").status
+}
+
+/// Whether the plan still teaches the unit.
+async fn planned(app: &Arc<App>, course_id: &str, unit_id: &str) -> bool {
+    let plan = app.plan(course_id.to_owned()).await.expect("plan");
+    plan.days
+        .iter()
+        .flat_map(|d| &d.items)
+        .any(|i| i.kind == PlanItemKind::Learn && !i.done && i.unit_id.as_deref() == Some(unit_id))
+}
+
+/// "Check what I still know" on one unit.
+async fn check_unit(app: &Arc<App>, course_id: &str, unit: &Unit) -> PrimingSession {
+    let input = StartPriming { unit_ids: vec![unit.id.clone()], mode: None };
+    start(app, course_id.to_owned(), input).await.expect("start")
+}
+
+/// "I haven't learned this yet" on the question being asked, then on from its feedback.
+async fn not_learned(app: &Arc<App>, s: &PrimingSession) -> PrimingSession {
+    let q = s.current.clone().expect("a question");
+    let dont_know = PrimingAnswer { dont_know: true, ..reply(&q.id, "") };
+    answer(app, s.id.clone(), dont_know).await.expect("answer");
+    next(app, s.id.clone(), go_on(&q.id)).await.expect("next")
+}
+
+#[tokio::test]
+async fn a_unit_the_placement_finds_known_is_known_on_the_map_not_ready_to_learn() {
+    let app = app("known-map");
+    let (course, units) = course(&app).await;
+    bank_for(&app, &course.id, &units).await;
+    let mut s = start(&app, course.id.clone(), StartPriming::default()).await.expect("start");
+    while let Some(q) = s.current.clone() {
+        s = answer_sure(&app, &s.id, &q.id, "0", 9).await;
+    }
+    finish(&app, s.id).await.expect("finish");
+    for u in &units {
+        assert_eq!(status_on_map(&app, &course.id, &u.id).await, UnitStatus::Known, "{}", u.title);
+        assert!(!planned(&app, &course.id, &u.id).await, "{}", u.title);
+    }
+}
+
+#[tokio::test]
+async fn checking_again_puts_a_mastered_unit_you_forgot_back_on_the_map() {
+    let app = app("again-forgot");
+    let (course, units) = course(&app).await;
+    bank_for(&app, &course.id, &units).await;
+    master(&app, &course, &units[0]).await;
+    assert_eq!(status_on_map(&app, &course.id, &units[0].id).await, UnitStatus::Mastered);
+    assert!(!planned(&app, &course.id, &units[0].id).await);
+
+    let s = check_unit(&app, &course.id, &units[0]).await;
+    assert_eq!(s.current.as_ref().map(|q| q.unit_id.as_str()), Some(units[0].id.as_str()), "it asks about the unit");
+    let before = s.plan_minutes_now;
+    let s = not_learned(&app, &s).await;
+    assert!(s.plan_minutes_now > before, "the plan line says so while the session runs");
+    let r = finish(&app, s.id).await.expect("finish");
+    assert_eq!(r.back, [units[0].id.clone()]);
+    assert_eq!((r.known, r.partial, r.new), (0, 0, 1));
+
+    let after = units_of(&app, &course.id).await;
+    let unit = after.iter().find(|u| u.id == units[0].id).expect("unit");
+    assert_eq!((unit.mastered_at, unit.tested_out), (None, false));
+    assert_eq!(level(&after, &units[0].id), Some(Familiarity::New));
+    assert_ne!(status_on_map(&app, &course.id, &units[0].id).await, UnitStatus::Mastered);
+    assert!(planned(&app, &course.id, &units[0].id).await, "the plan teaches it again");
+}
+
+#[tokio::test]
+async fn checking_again_over_the_whole_course_asks_mastered_units_too_and_keeps_the_ones_you_know() {
+    let app = app("again-whole");
+    let (course, units) = course(&app).await;
+    bank_for(&app, &course.id, &units).await;
+    master(&app, &course, &units[0]).await;
+
+    // The first session is about the rest: what is mastered stays as it is.
+    let s = start(&app, course.id.clone(), StartPriming::default()).await.expect("start");
+    let belief = |s: &PrimingSession| s.beliefs.iter().find(|b| b.unit_id == units[0].id).cloned().expect("belief");
+    assert!(belief(&s).settled, "not asked the first time");
+    let r = finish(&app, s.id).await.expect("finish");
+    assert!(r.back.is_empty());
+
+    // Later ones check the whole course again.
+    let mut s = start(&app, course.id.clone(), StartPriming::default()).await.expect("start again");
+    assert!(!belief(&s).settled);
+    let mut asked = Vec::new();
+    while let Some(q) = s.current.clone() {
+        asked.push(q.unit_id.clone());
+        // Right about the mastered unit, though only guessing; the others aren't learned yet.
+        s = if q.unit_id == units[0].id {
+            answer_sure(&app, &s.id, &q.id, "0", 2).await
+        } else {
+            not_learned(&app, &s).await
+        };
+    }
+    assert!(asked.contains(&units[0].id), "{asked:?}");
+    let r = finish(&app, s.id).await.expect("finish again");
+    assert!(r.back.is_empty(), "{:?}", r.back);
+    let after = units_of(&app, &course.id).await;
+    assert!(after.iter().find(|u| u.id == units[0].id).is_some_and(|u| u.mastered_at.is_some() && u.prior.is_none()));
+    assert_eq!(status_on_map(&app, &course.id, &units[0].id).await, UnitStatus::Mastered);
+}
+
+#[tokio::test]
+async fn a_unit_passed_while_the_session_was_open_stays_mastered() {
+    let app = app("again-passed-since");
+    let (course, units) = course(&app).await;
+    bank_for(&app, &course.id, &units).await;
+    master(&app, &course, &units[0]).await;
+    let s = check_unit(&app, &course.id, &units[0]).await;
+    let s = not_learned(&app, &s).await;
+    // Relearned and passed before pressing "Plan with this": the quiz is the newer word on it.
+    settle(&app, handed_in(&course, QuizKind::Checkpoint, &[(&units[0], &[1.0, 1.0])], now_ms())).await;
+    let r = finish(&app, s.id).await.expect("finish");
+    assert!(r.back.is_empty());
+    assert_eq!(status_on_map(&app, &course.id, &units[0].id).await, UnitStatus::Mastered);
+}
+
+#[tokio::test]
+async fn a_miss_counts_against_a_unit_mastered_after_the_session_was_opened() {
+    let app = app("again-old-session");
+    let (course, units) = course(&app).await;
+    bank_for(&app, &course.id, &units).await;
+    // Left open, as sessions are for days; the unit was mastered meanwhile.
+    let s = start(&app, course.id.clone(), StartPriming::default()).await.expect("start");
+    let asked = s.current.as_ref().expect("a question").unit_id.clone();
+    let unit = units.iter().find(|u| u.id == asked).expect("unit");
+    master(&app, &course, unit).await;
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let s = not_learned(&app, &s).await;
+    let r = finish(&app, s.id).await.expect("finish");
+    assert_eq!(r.back, [asked.clone()]);
+    assert_ne!(status_on_map(&app, &course.id, &asked).await, UnitStatus::Mastered);
+}
+
+#[tokio::test]
+async fn a_level_set_by_hand_counts_on_a_mastered_unit_too() {
+    let app = app("hand-mastered");
+    let (course, units) = course(&app).await;
+    for u in &units[..2] {
+        master(&app, &course, u).await;
+    }
+    // On the sort list of a session.
+    let s = start(&app, course.id.clone(), StartPriming::default()).await.expect("start");
+    rate(&app, s.id.clone(), SelfRating { unit_id: units[0].id.clone(), level: Familiarity::Partial })
+        .await
+        .expect("rate");
+    rate(&app, s.id.clone(), SelfRating { unit_id: units[1].id.clone(), level: Familiarity::Known })
+        .await
+        .expect("rate");
+    let r = finish(&app, s.id).await.expect("finish");
+    assert_eq!(r.back, [units[0].id.clone()], "saying it is known changes nothing");
+    assert_ne!(status_on_map(&app, &course.id, &units[0].id).await, UnitStatus::Mastered);
+    assert_eq!(status_on_map(&app, &course.id, &units[1].id).await, UnitStatus::Mastered);
+
+    // And afterwards, from the result or the map.
+    let u = patch_prior(&app, units[1].id.clone(), PriorPatch { level: Some(Familiarity::New) }).await.expect("prior");
+    assert_eq!((u.mastered_at, u.tested_out), (None, false));
+    assert_ne!(status_on_map(&app, &course.id, &units[1].id).await, UnitStatus::Mastered);
+}
+
+#[tokio::test]
+async fn a_placement_quiz_decides_every_unit_it_asked_about() {
+    let app = app("placement-units");
+    let (course, units) = course(&app).await;
+    let two = |u, scores| handed_in(&course, QuizKind::Placement, &[(u, scores)], now_ms() - YESTERDAY);
+    settle(&app, two(&units[2], &[1.0, 1.0])).await;
+    assert_eq!(status_on_map(&app, &course.id, &units[2].id).await, UnitStatus::Mastered, "tested out");
+
+    // A new one over the course fails as a whole; what it showed about each unit still counts.
+    let scores: [(&Unit, &[f64]); 3] = [(&units[0], &[1.0, 1.0]), (&units[1], &[1.0, 0.0]), (&units[2], &[0.0, 0.0])];
+    let q = settle(&app, handed_in(&course, QuizKind::Placement, &scores, now_ms())).await;
+    assert_eq!(q.passed, Some(false));
+    let after = units_of(&app, &course.id).await;
+    assert_eq!(status_on_map(&app, &course.id, &units[0].id).await, UnitStatus::Mastered, "its questions were right");
+    assert!(!planned(&app, &course.id, &units[0].id).await);
+    for (u, missed) in
+        [(&units[1], vec!["Explain Derivatives"]), (&units[2], vec!["Compute Integrals", "Explain Integrals"])]
+    {
+        let unit = after.iter().find(|x| x.id == u.id).expect("unit");
+        assert_eq!((unit.tested_out, unit.mastered_at), (false, None), "{}", u.title);
+        let prior = unit.prior.as_ref().expect("prior");
+        assert_eq!(prior.level, Familiarity::Partial, "{}", u.title);
+        assert_eq!(prior.missed_objectives, missed, "{}", u.title);
+        assert!(planned(&app, &course.id, &u.id).await, "{} is to learn", u.title);
+    }
+
+    // Passing as a whole doesn't carry a unit that failed its own questions (one right, one left blank), or one that
+    // got none.
+    let scores: [(&Unit, &[f64]); 2] = [(&units[0], &[1.0; 8]), (&units[1], &[1.0, 0.0])];
+    let mut mostly = handed_in(&course, QuizKind::Placement, &scores, now_ms());
+    mostly.config.unit_ids.push(units[2].id.clone());
+    mostly.answers.pop();
+    let q = settle(&app, mostly).await;
+    assert_eq!(q.passed, Some(true));
+    for u in &units[1..] {
+        assert_ne!(status_on_map(&app, &course.id, &u.id).await, UnitStatus::Mastered, "{}", u.title);
+    }
+    let g = app.graph(course.id.clone()).await.expect("graph");
+    let best = |id: &str| g.states.iter().find(|s| s.unit_id == id).and_then(|s| s.best_checkpoint);
+    assert_eq!(best(&units[1].id), Some(0.5), "its own questions, not the quiz's score");
+    assert_eq!(best(&units[2].id), Some(1.0), "from the quiz it once passed; this one never asked about it");
+}
+
 #[tokio::test]
 async fn question_session_over_a_stored_bank() {
     let app = app("questions");

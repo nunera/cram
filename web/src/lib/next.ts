@@ -1,8 +1,8 @@
 /**
  * What's next: the units the learner can take up now, in the order the planner would take them, each with why it's
- * worth it; then the locked ones a single prerequisite away, with what's missing. Open or locked is the server's
- * word for it (`UnitState.status`), so every gating mode is respected: Strict locks until mastered, Open with a note
- * never locks, and a unit marked Known counts as met.
+ * worth it; then the locked ones a single prerequisite away, with what's missing. Open, known or locked is the
+ * server's word for it (`UnitState.status`), so every gating mode is respected: Strict locks until mastered, Open with
+ * a note never locks, and a unit you know counts as met and is not left to learn.
  */
 import type { CourseGraph, Plan, Unit } from './api/bindings.ts';
 import { studiesUnit, topoOrder } from './model.ts';
@@ -18,10 +18,10 @@ export type SoonUnit = { unit: Unit; missing: Unit };
 /** `review`: some cards are at their forgetting point (never how many). `left`: units not learned yet. */
 export type Roadmap = { now: NextUnit[]; soon: SoonUnit[]; review: boolean; left: number };
 
-/** Mastered, tested out, or (by its state) mastered or fading: it no longer blocks what builds on it. */
+/** Mastered, tested out, or (by its state) known, mastered or fading: nothing left to learn, and it blocks nothing. */
 function learned(g: CourseGraph, u: Unit): boolean {
 	const s = g.states.find((x) => x.unitId === u.id)?.status;
-	return u.masteredAt !== null || u.testedOut || s === 'mastered' || s === 'fading';
+	return u.masteredAt !== null || u.testedOut || s === 'known' || s === 'mastered' || s === 'fading';
 }
 
 /** The planner's learning order: today's and later Learn items, then the map's order. */

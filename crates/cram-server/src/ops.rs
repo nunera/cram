@@ -539,15 +539,15 @@ impl App {
         Ok(quiz)
     }
 
-    /// Finishes a quiz whose answers are all graded: score, pass, and the unit effects of a passed
-    /// checkpoint or placement. Returns the quiz; emits its events.
+    /// Finishes a quiz whose answers are all graded: score, pass, and the unit effects of a passed checkpoint or of a
+    /// placement, which decides each unit it asked about. Returns the quiz; emits its events.
     pub async fn settle_quiz(&self, id: String) -> ApiResult<Quiz> {
         let quiz = self.db.call(move |c| settle_in(c, &id)).await?;
         self.emit(Event::QuizChanged { course_id: quiz.course_id.clone(), quiz_id: quiz.id.clone() });
         if quiz.status == QuizStatus::Done {
             // Checkpoint scores feed mastery, passed or not.
             self.graph_changed(&quiz.course_id);
-            // A Prove it quiz can put seeded cards back to New; sure misses became cards.
+            // A placement can put seeded cards back to New; sure misses became cards.
             if quiz.config.kind == QuizKind::Placement || !quiz::sure_misses(&quiz).is_empty() {
                 self.cards_changed(&quiz.course_id, None);
             }
@@ -650,24 +650,20 @@ pub fn settle_in(c: &mut Connection, id: &str) -> ApiResult<Quiz> {
     let now = now_ms();
     q.finished_at = Some(q.finished_at.unwrap_or(now));
     let tx = c.transaction()?;
-    if db::is_prove_it(&tx, &q.id)? {
-        // Graded per unit: each unit passes or fails on its own questions.
-        priming::grade_prove_it(&tx, &q, now)?;
-    } else if passed == Some(true) {
+    if q.config.kind == QuizKind::Placement {
+        priming::grade_placement(&tx, &q, now)?;
+    } else if q.config.kind == QuizKind::Checkpoint && passed == Some(true) {
         for unit_id in &q.config.unit_ids {
             let mut u = match db::unit(&tx, unit_id) {
                 Ok(u) => u,
                 Err(e) if e.status == axum::http::StatusCode::NOT_FOUND => continue,
                 Err(e) => return Err(e),
             };
-            match q.config.kind {
-                QuizKind::Checkpoint if u.mastered_at.is_none() => {
-                    u.mastered_at = Some(now);
-                    u.started_at.get_or_insert(now);
-                }
-                QuizKind::Placement if !u.tested_out => u.tested_out = true,
-                _ => continue,
+            if u.mastered_at.is_some() {
+                continue;
             }
+            u.mastered_at = Some(now);
+            u.started_at.get_or_insert(now);
             db::update_unit(&tx, &u)?;
         }
     }

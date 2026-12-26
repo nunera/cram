@@ -176,7 +176,9 @@ pub mod plan {
 
 ### Unit status rules
 - `mastered_at` set or `tested_out` → Mastered, unless the unit has reviewed cards whose mean recall < target − 0.1 → Fading.
-- Else any prerequisite not Mastered/Fading → Locked under Strict gating; under Soft it is Ready with `blocked_by` filled.
+- Else prior Known (Find what you know, or by hand) → Known, unless the course's pretest is off: nothing left to learn,
+  Prove it still to confirm it.
+- Else any prerequisite not Mastered/Fading/Known → Locked under Strict gating; under Soft it is Ready with `blocked_by` filled.
 - Else `started_at` set or any card reviewed → Learning; else Ready.
 - `mastery` = 0.6 × best checkpoint score (0 if none) + 0.4 × mean recall of reviewed cards (0 if none); Mastered with
   no cards = checkpoint score.
@@ -294,7 +296,7 @@ for, so it adapts by itself.
 | POST `/quizzes/:id/start` | → `Quiz` (InProgress, started_at) |
 | POST `/quizzes/:id/answer` | `AnswerInput` → `Answer` (`sure` 1–10 set before the reveal, required when the quiz asks how sure, except with `pass` "Not sure" / "I don't know", which store an empty response, score 0 and the marker; auto-graded now, or Pending and graded by an agent in the background (also any `typed` answer to a choice question: Typed answers); with feedback after each question the first answer stands, with feedback at the end it can change until Finish) |
 | POST `/quizzes/:id/reflect` | `AnswerReflection` → `Answer` (the optional comment on an answer's feedback) |
-| POST `/quizzes/:id/finish` | → `Quiz` (Grading until every answer is graded, then Done; a passed Checkpoint sets the unit's `mastered_at`, a passed Placement sets `tested_out`; sure misses become tutor-made cards with their choices) |
+| POST `/quizzes/:id/finish` | → `Quiz` (Grading until every answer is graded, then Done; a passed Checkpoint sets the unit's `mastered_at`, a Placement decides each unit on its own questions: `tested_out`, or to learn again; sure misses become tutor-made cards with their choices) |
 | DELETE `/quizzes/:id` | → 204 (its answers go with it, so they stop counting toward readiness; levels and mastered units stay; one being written stops) |
 | GET `/courses/:id/levels`, GET `/units/:id/level` | → `UnitLevel[]` / `UnitLevel`: each unit's level 0–5 and what its next step needs (see [levels.md](levels.md)) |
 | POST `/units/:id/level` | `LevelMove` (`up` = Move up anyway, `stay` = Stay here, `release`) → `UnitLevel` |
@@ -484,7 +486,7 @@ encrypts it, which is why its address comes first.
   sessions take turns (`?topic=`).
 - **Unit page** (`routes/c/[id]/(shell)/unit/[uid]`, `components/unit/`): clicking a unit on the map (Shift-click
   still selects), the palette, the plan and a chat's unit links open `/c/{id}/unit/{uid}`. A short head: the level
-  chip (opens the staircase), marks (knew it, struggling), the title, chapter · time · weight, the one next step
+  chip (opens the staircase), marks (known, struggling), the title, chapter · time · weight, the one next step
   (`goals.ts` `nextStep`: fix misses, cards ready, Prove it, Learn, then a quiz for the next level) and **More**
   (Review / Learn, then every way to study it: check what I still know, Prove it, checkpoint, practice, pretest, review
   all; then Edit: details, needs and unlocks, a new card, the struggling switch, delete). Then the summary (two lines,
