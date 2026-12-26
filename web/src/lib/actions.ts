@@ -34,6 +34,7 @@ export async function learnWithTutor(store: CourseStore, unitId: string): Promis
 		.sort((a, b) => b.updatedAt - a.updatedAt)[0];
 	if (existing) {
 		ui.dock.open({ courseId: store.id, chatId: existing.id });
+		markStarted(store, unitId);
 		if (existing.status === 'working' || existing.status === 'asking') return;
 		try {
 			const quizzes = store.quizzes.value ?? (await api.quizzes(store.id));
@@ -61,15 +62,19 @@ export async function newTutorSession(store: CourseStore, unitId: string | null)
 		const chat = await api.createChat({ courseId: store.id, role: 'tutor', unitIds: unitId ? [unitId] : [], message: '', effort: nextChatEffort(store.id) });
 		store.upsertChat(chat);
 		ui.dock.open({ courseId: store.id, chatId: chat.id });
-		// started today: the plan's Learn for it is done, so the play button moves on to the next step
-		if (unitId && store.graph.value?.units.find((u) => u.id === unitId)?.startedAt === null)
-			void api
-				.startUnit(unitId)
-				.then(() => store.plan.load())
-				.catch(() => undefined);
+		if (unitId) markStarted(store, unitId);
 	} catch (e) {
 		ui.say(`Couldn’t start the tutor: ${message(e)}`, { label: 'Retry', run: () => void newTutorSession(store, unitId) });
 	}
+}
+
+/** Started today: the plan's Learn for the unit is done, so the play button moves on to the next step. */
+function markStarted(store: CourseStore, unitId: string): void {
+	if (store.graph.value?.units.find((u) => u.id === unitId)?.startedAt !== null) return;
+	void api
+		.startUnit(unitId)
+		.then(() => store.plan.load())
+		.catch(() => undefined);
 }
 
 /** A chat of any role attached to units, with an optional first message. */

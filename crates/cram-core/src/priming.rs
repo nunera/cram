@@ -6,6 +6,9 @@
 //! Answers spread through the prerequisite graph: knowing a unit for sure settles its ancestors as Known, not
 //! having learned it settles its descendants as New. Inference never overrides a direct answer that contradicts
 //! it.
+//!
+//! A unit mastered or tested out has source `Proven`. A first session leaves it alone; checking again asks about it,
+//! and only a miss on its own question speaks against it.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -47,8 +50,9 @@ pub struct Outcome {
     pub not_sure: bool,
 }
 
-/// Initial beliefs for the units in `scope` (empty = the whole course), in learning order. Mastered and tested-out
-/// units start settled Known (source Proven) and are never changed; everything else is unknown.
+/// Initial beliefs of a first session over the units in `scope` (empty = the whole course), in learning order.
+/// Mastered and tested-out units start settled Known (source Proven), so only the rest is asked; everything else is
+/// unknown.
 pub fn start(view: &CourseView, scope: &[Id]) -> Vec<UnitBelief> {
     let by_id: HashMap<&str, &Unit> = view.units.iter().map(|u| (u.id.as_str(), u)).collect();
     topo_order(view.units, view.prereqs)
@@ -67,6 +71,16 @@ pub fn start(view: &CourseView, scope: &[Id]) -> Vec<UnitBelief> {
             }
         })
         .collect()
+}
+
+/// Initial beliefs for checking again: as [`start`], but a mastered or tested-out unit is Known until its question
+/// says otherwise rather than settled, so it is asked about like any other.
+pub fn check_again(view: &CourseView, scope: &[Id]) -> Vec<UnitBelief> {
+    let mut beliefs = start(view, scope);
+    for b in &mut beliefs {
+        b.settled = false;
+    }
+    beliefs
 }
 
 /// Grades a bank question instantly with the quiz auto-grader. Only Mcq, TrueFalse and Numeric are gradable here;
@@ -123,11 +137,16 @@ pub fn update(beliefs: &mut [UnitBelief], view: &CourseView, q: &BankQuestion, o
     let Some(b) = beliefs.iter_mut().find(|b| b.unit_id == q.unit_id) else {
         return;
     };
-    if b.source == PriorSource::Proven {
+    if b.source == PriorSource::Proven && b.settled {
         return;
     }
+    // Mastered or tested out as of this answer, however long ago the session began.
+    let proven: HashSet<&str> =
+        view.units.iter().filter(|u| u.mastered_at.is_some() || u.tested_out).map(|u| u.id.as_str()).collect();
+    // It passed its own quiz already: a right first answer holds it, however sure and whatever the tier.
+    let holds = o.correct && b.asked == 0 && proven.contains(q.unit_id.as_str());
     b.asked += 1;
-    b.source = PriorSource::Asked;
+    b.source = if holds { PriorSource::Proven } else { PriorSource::Asked };
     let objective = || (!q.objective.is_empty()).then(|| q.objective.clone()).into_iter().collect::<Vec<_>>();
     let sure = o.confidence == Some(Confidence::Sure);
     let spread = if o.dont_know {
@@ -149,6 +168,10 @@ pub fn update(beliefs: &mut [UnitBelief], view: &CourseView, q: &BankQuestion, o
             (PrimingTier::Core, true) if sure => {
                 set(b, Familiarity::Known, true, Vec::new());
                 Spread::KnownUp
+            }
+            _ if holds => {
+                set(b, Familiarity::Known, true, Vec::new());
+                Spread::Nowhere
             }
             // Right but not sure: a Stretch question decides between Known and Partial.
             (PrimingTier::Core, true) => {
@@ -189,15 +212,18 @@ pub fn update(beliefs: &mut [UnitBelief], view: &CourseView, q: &BankQuestion, o
                 // A tentative New is a missed answer on that unit: it can't be Known by inference.
                 if b.level != Some(Familiarity::New) {
                     set(b, Familiarity::Known, true, Vec::new());
-                    b.source = PriorSource::Inferred;
+                    let held = proven.contains(b.unit_id.as_str());
+                    b.source = if held { PriorSource::Proven } else { PriorSource::Inferred };
                 }
             }
         }
         Spread::NewDown => {
             let down: HashSet<&str> = graph.reach(&q.unit_id, Dir::Down).into_iter().collect();
             for b in beliefs.iter_mut().filter(|b| !b.settled && down.contains(b.unit_id.as_str())) {
-                // A tentative Partial is a right answer on that unit: it can't be New by inference.
-                if b.level != Some(Familiarity::Partial) {
+                // A tentative Partial is a right answer on that unit, and one mastered or tested out passed its own
+                // quiz: neither can be New by inference.
+                let held = b.asked == 0 && proven.contains(b.unit_id.as_str());
+                if b.level != Some(Familiarity::Partial) && !held {
                     set(b, Familiarity::New, true, Vec::new());
                     b.source = PriorSource::Inferred;
                 }
@@ -279,9 +305,9 @@ fn question_cap(units: usize) -> usize {
 pub fn remaining_estimate(beliefs: &[UnitBelief], view: &CourseView) -> u32 {
     let asked: usize = beliefs.iter().map(|b| b.asked as usize).sum();
     let left = question_cap(beliefs.len()).saturating_sub(asked);
-    let pending = beliefs.iter().filter(|b| !b.settled && b.level.is_some()).count();
+    let pending = beliefs.iter().filter(|b| !b.settled && b.asked > 0).count();
     let untouched: HashSet<&str> =
-        beliefs.iter().filter(|b| !b.settled && b.level.is_none()).map(|b| b.unit_id.as_str()).collect();
+        beliefs.iter().filter(|b| !b.settled && b.asked == 0).map(|b| b.unit_id.as_str()).collect();
 
     // Connected groups of untouched units (edges between them, either direction).
     let mut neighbours: HashMap<&str, Vec<&str>> = HashMap::new();
@@ -314,7 +340,7 @@ pub fn remaining_estimate(beliefs: &[UnitBelief], view: &CourseView) -> u32 {
     u32::try_from(estimate.min(left)).unwrap_or(u32::MAX)
 }
 
-/// Final priors for the units in scope, except mastered/tested-out ones (they keep that).
+/// Final priors for the units in scope, except mastered and tested-out ones no answer spoke against (they keep that).
 ///
 /// Settled units keep their level. A unit still waiting for a follow-up keeps its tentative level, since the answer
 /// it gave stands: right on Core (Stretch never asked, or none written) is Partial, wrong on Core is New. Units
@@ -335,12 +361,18 @@ pub fn finish(beliefs: &[UnitBelief], now: Ms) -> Vec<(Id, Prior)> {
 }
 
 /// Planned learning minutes (learning and checkpoints, plus one Prove it for the Known units) with the given
-/// priors applied; units not listed keep their own prior. Mastered and tested-out units take none.
+/// priors applied; units not listed keep their own prior. Mastered and tested-out units take none, unless they are
+/// listed below Known: a session found they are to learn again.
 pub fn learning_minutes(view: &CourseView, priors: &[(Id, Option<Familiarity>)]) -> u32 {
     let overrides: HashMap<&str, Option<Familiarity>> = priors.iter().map(|(id, l)| (id.as_str(), *l)).collect();
     let mut known = 0usize;
     let mut minutes = 0u32;
-    for unit in view.units.iter().filter(|u| u.mastered_at.is_none() && !u.tested_out) {
+    for unit in view.units {
+        let listed = overrides.get(unit.id.as_str()).copied().flatten();
+        let proven = unit.mastered_at.is_some() || unit.tested_out;
+        if proven && listed.is_none_or(|l| l == Familiarity::Known) {
+            continue;
+        }
         let level = overrides.get(unit.id.as_str()).copied().unwrap_or_else(|| unit.prior.as_ref().map(|p| p.level));
         if level == Some(Familiarity::Known) {
             known += 1;
@@ -696,6 +728,128 @@ mod tests {
         let mut tested = Fixture::new(&["t"], &[]);
         tested.units[0].tested_out = true;
         assert_eq!(state(&start(&tested.view(), &[]), "t"), (Some(Familiarity::Known), true, PriorSource::Proven));
+    }
+
+    #[test]
+    fn checking_again_asks_about_a_mastered_unit_and_a_miss_takes_it_back() {
+        let mut f = Fixture::new(&["m"], &[]);
+        f.units[0].mastered_at = Some(NOW - DAY);
+        let (view, bank) = (f.view(), f.bank());
+        let fresh = || check_again(&view, &[]);
+        assert_eq!(
+            state(&fresh(), "m"),
+            (Some(Familiarity::Known), false, PriorSource::Proven),
+            "known, to be checked"
+        );
+        assert_eq!(next(&fresh(), &view, &bank, &[]).as_deref(), Some("m-core"), "asked like any other unit");
+
+        // Missed, then right on Recall: some of it, missing the core objective.
+        let mut some = fresh();
+        update(&mut some, &view, q(&bank, "m-core"), &answer("m-core", false, UNSURE));
+        assert_eq!(next(&some, &view, &bank, &["m-core".into()]).as_deref(), Some("m-recall"));
+        update(&mut some, &view, q(&bank, "m-recall"), &answer("m-recall", true, None));
+        let priors = finish(&some, NOW);
+        assert_eq!(priors.len(), 1, "what it found is written over the mastery");
+        assert_eq!((priors[0].1.level, priors[0].1.source), (Familiarity::Partial, PriorSource::Asked));
+        assert_eq!(priors[0].1.missed_objectives, ["m core objective"]);
+
+        for (outcome, level) in [(dont_know("m-core"), Familiarity::New), (not_sure("m-core"), Familiarity::Partial)] {
+            let mut beliefs = fresh();
+            update(&mut beliefs, &view, q(&bank, "m-core"), &outcome);
+            assert_eq!(state(&beliefs, "m"), (Some(level), true, PriorSource::Asked));
+            assert_eq!(finish(&beliefs, NOW)[0].1.level, level);
+        }
+    }
+
+    #[test]
+    fn checking_again_keeps_a_mastered_unit_on_a_right_answer_and_when_never_asked() {
+        let mut f = Fixture::new(&["m"], &[]);
+        f.units[0].tested_out = true;
+        let (view, bank) = (f.view(), f.bank());
+        // It passed its own quiz already: a right answer holds it however sure, with no harder question after.
+        for sure in [Confidence::Guess, Confidence::Unsure, Confidence::Sure] {
+            let mut beliefs = check_again(&view, &[]);
+            update(&mut beliefs, &view, q(&bank, "m-core"), &answer("m-core", true, Some(sure)));
+            assert_eq!(state(&beliefs, "m"), (Some(Familiarity::Known), true, PriorSource::Proven), "{sure:?}");
+            assert_eq!(b(&beliefs, "m").asked, 1);
+            assert_eq!(next(&beliefs, &view, &bank, &["m-core".into()]), None);
+            assert!(finish(&beliefs, NOW).is_empty(), "nothing to change");
+        }
+        // Stopped before it was asked: it stays as it was.
+        assert!(finish(&check_again(&view, &[]), NOW).is_empty());
+    }
+
+    #[test]
+    fn a_mastered_unit_is_never_taken_back_by_what_another_unit_answered() {
+        let mut f = Fixture::new(&["a", "m", "z"], &[("a", "m"), ("m", "z")]);
+        f.units[1].mastered_at = Some(NOW - DAY);
+        let (view, bank) = (f.view(), f.bank());
+
+        // Not having learned what it builds on: the new unit after it is New by inference, the mastered one is asked.
+        let mut beliefs = check_again(&view, &[]);
+        update(&mut beliefs, &view, q(&bank, "a-core"), &dont_know("a-core"));
+        assert_eq!(state(&beliefs, "m"), (Some(Familiarity::Known), false, PriorSource::Proven));
+        assert_eq!(state(&beliefs, "z"), (Some(Familiarity::New), true, PriorSource::Inferred));
+        assert_eq!(next(&beliefs, &view, &bank, &["a-core".into()]).as_deref(), Some("m-core"));
+
+        // Knowing what builds on it settles it without a question, and leaves its mastery alone.
+        let mut beliefs = check_again(&view, &[]);
+        update(&mut beliefs, &view, q(&bank, "z-core"), &answer("z-core", true, SURE));
+        assert_eq!(state(&beliefs, "m"), (Some(Familiarity::Known), true, PriorSource::Proven));
+        assert!(finish(&beliefs, NOW).iter().all(|(id, _)| id != "m"));
+    }
+
+    #[test]
+    fn a_unit_mastered_since_the_session_began_is_held_like_one_mastered_before() {
+        let mut f = Fixture::new(&["a", "m", "z"], &[("a", "m"), ("m", "z")]);
+        let bank = f.bank();
+        let begun = start(&f.view(), &[]);
+        f.units[1].mastered_at = Some(NOW);
+        let view = f.view();
+
+        let mut beliefs = begun.clone();
+        update(&mut beliefs, &view, q(&bank, "m-core"), &answer("m-core", true, UNSURE));
+        assert_eq!(state(&beliefs, "m"), (Some(Familiarity::Known), true, PriorSource::Proven), "no Stretch to pass");
+
+        let mut beliefs = begun.clone();
+        update(&mut beliefs, &view, q(&bank, "a-core"), &dont_know("a-core"));
+        assert!(!b(&beliefs, "m").settled, "still to be asked, not New by inference");
+
+        // A miss here comes first; the easier question after it doesn't undo it.
+        let mut beliefs = begun;
+        update(&mut beliefs, &view, q(&bank, "m-core"), &answer("m-core", false, UNSURE));
+        update(&mut beliefs, &view, q(&bank, "m-recall"), &answer("m-recall", true, SURE));
+        assert_eq!(state(&beliefs, "m"), (Some(Familiarity::Partial), true, PriorSource::Asked));
+    }
+
+    #[test]
+    fn the_estimate_counts_a_mastered_unit_checked_again_like_any_unit_not_asked_yet() {
+        let mut f = course_26();
+        let plain = remaining_estimate(&start(&f.view(), &[]), &f.view());
+        for u in &mut f.units {
+            u.mastered_at = Some(NOW - DAY);
+        }
+        let view = f.view();
+        assert_eq!(remaining_estimate(&check_again(&view, &[]), &view), plain);
+        assert_eq!(remaining_estimate(&start(&view, &[]), &view), 0, "a first session leaves them alone");
+    }
+
+    #[test]
+    fn plan_minutes_count_a_mastered_unit_only_once_it_was_missed() {
+        let mut f = Fixture::new(&["m"], &[]);
+        f.units[0].mastered_at = Some(NOW - DAY);
+        // A refresher from before it was mastered says nothing now.
+        f.units[0].prior = Some(Prior {
+            level: Familiarity::Partial,
+            source: PriorSource::Asked,
+            missed_objectives: vec![],
+            at: NOW - 5 * DAY,
+        });
+        let view = f.view();
+        assert_eq!(learning_minutes(&view, &[]), 0);
+        assert_eq!(learning_minutes(&view, &[("m".into(), Some(Familiarity::Known))]), 0, "no Prove it either");
+        assert_eq!(learning_minutes(&view, &[("m".into(), Some(Familiarity::Partial))]), 28);
+        assert_eq!(learning_minutes(&view, &[("m".into(), Some(Familiarity::New))]), 55);
     }
 
     #[test]

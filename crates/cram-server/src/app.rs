@@ -135,7 +135,8 @@ impl Snapshot {
 }
 
 /// Finished checkpoint and placement quizzes, per unit in their scope. A unit's score is the mean of its own
-/// questions when it has any, else the quiz score.
+/// questions when it has any, else a checkpoint's score. A placement passes or fails each unit on its own questions
+/// and says nothing about a unit it asked none on.
 pub fn checkpoints(quizzes: &[Quiz]) -> Vec<CheckpointResult> {
     let mut out = Vec::new();
     for q in quizzes {
@@ -145,6 +146,13 @@ pub fn checkpoints(quizzes: &[Quiz]) -> Vec<CheckpointResult> {
         let (Some(score), Some(passed)) = (q.score, q.passed) else { continue };
         let at = q.finished_at.unwrap_or(q.created_at);
         for unit_id in &q.config.unit_ids {
+            if q.config.kind == QuizKind::Placement {
+                if let Some(score) = cram_core::quiz::unit_score(q, unit_id) {
+                    let passed = score >= q.config.pass_mark;
+                    out.push(CheckpointResult { unit_id: unit_id.clone(), score, passed, at });
+                }
+                continue;
+            }
             let scores: Vec<f64> = q
                 .questions
                 .iter()

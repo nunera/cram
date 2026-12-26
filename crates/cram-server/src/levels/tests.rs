@@ -220,7 +220,8 @@ async fn deleting_a_quiz_takes_it_out_of_readiness_and_leaves_levels_and_mastery
     let answers: Vec<_> = (0..4).map(|i| (mcq(&unit.id, &format!("Find y′ when x = {i}")), true, false)).collect();
     let quiz = take(&app, &course, &unit, &answers).await;
     let uid = unit.id.clone();
-    let mastered = move |c: &mut Connection| db::update_unit(c, &Unit { mastered_at: Some(now_ms()), ..db::unit(c, &uid)? });
+    let mastered =
+        move |c: &mut Connection| db::update_unit(c, &Unit { mastered_at: Some(now_ms()), ..db::unit(c, &uid)? });
     let level = level_of(&app, &unit).await.level;
     assert!(level > 0, "four right move it up");
     let ready = || async { app.graph(course.id.clone()).await.expect("graph").readiness.ready };

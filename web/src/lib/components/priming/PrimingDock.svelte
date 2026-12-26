@@ -15,17 +15,18 @@
 	import { viewTab, type DockSize } from '#lib/dock.svelte.ts';
 	import { startPriming } from '#lib/actions.ts';
 	import { topoOrder } from '#lib/model.ts';
-	import { isOpen, planLine } from '#lib/priming.ts';
+	import { isAnswered, isOpen, planLine } from '#lib/priming.ts';
 	import { ui } from '#lib/ui.svelte.ts';
+	import { untrack } from 'svelte';
 
 	/**
 	 * Find what you know, as a dock view. Beside the map (side or half), the map colours each unit as the answers come
 	 * in; expanded to full screen it is the focused layout: a thin progress line with the count, one wide reading
 	 * column, the plan line and "Good enough" in the foot. Preparing (the first question shows as soon as it's
 	 * written), one question at a time (how sure before Check, then its feedback and Next) or the self-sort list, and
-	 * the result once it's finished. Closing the tab leaves an open session running; it resumes here. A question
-	 * flagged as wrong or unclear goes at once (its unit's questions are written again when an agent can); the top line
-	 * counts the flags with Undo until the session ends.
+	 * the result, which goes on the map by itself once every unit has its level. Closing the tab leaves an open session
+	 * running; it resumes here. A question flagged as wrong or unclear goes at once (its unit's questions are written
+	 * again when an agent can); the top line counts the flags with Undo until the session ends.
 	 */
 	let { store, size }: { store: CourseStore; size: DockSize } = $props();
 
@@ -132,6 +133,11 @@
 			void store.plan.load();
 		});
 
+	// the test is over: its result goes on the map without another press (after a failure, the button tries again)
+	$effect(() => {
+		if (open && isAnswered(open) && !busy && !error) untrack(finish);
+	});
+
 	/** Stop without saving: the session is dropped and the map is as it was. */
 	async function stop() {
 		if (!open) return;
@@ -229,10 +235,10 @@
 				{:else if open.mode === 'selfSort'}
 					<h2 class="dx-title head">What do you already know?</h2>
 					<PrimingSort units={scopeUnits} levels={beliefs} onrate={rate} />
-				{:else}
+				{:else if !isAnswered(open) || error}
 					<div class="enough" in:dissolve={{ duration: 200 }}>
 						<h2 class="dx-title head">That’s everything I needed to ask.</h2>
-						<p class="dx-hint">Here’s where your answers put each unit. Change any that look wrong, then plan with this.</p>
+						<p class="dx-hint">Here’s where your answers put each unit. Set any that are missing or look wrong, then plan with this.</p>
 						<PrimingSort units={scopeUnits} levels={beliefs} onrate={rate} brief />
 					</div>
 				{/if}

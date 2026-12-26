@@ -1633,6 +1633,8 @@ export type PrimingResult = {
 	known: number,
 	partial: number,
 	new: number,
+	/**  Units mastered or tested out until this session found they no longer are: back on the map to learn. */
+	back: string[],
 	confidentMisses: ConfidentMiss[],
 	/**  The Prove it quiz covering the Known units (taken from the plan on day 1–2); `None` when nothing is Known. */
 	proveItQuizId: string | null,
@@ -2600,6 +2602,8 @@ export type UnitStatus =
 "locked" | 
 /**  Every prerequisite is mastered; not started. */
 "ready" | 
+/**  The learner knows it, by Find what you know or by hand: nothing left to learn, Prove it still to confirm it. */
+"known" | 
 /**  Started, checkpoint not yet passed. */
 "learning" | 
 /**  Checkpoint passed (or tested out) and its cards are holding. */

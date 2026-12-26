@@ -1717,10 +1717,6 @@ pub fn set_prove_it(c: &Connection, quiz_id: &str) -> ApiResult<()> {
     Ok(())
 }
 
-pub fn is_prove_it(c: &Connection, quiz_id: &str) -> ApiResult<bool> {
-    Ok(c.query_row("SELECT prove_it FROM quizzes WHERE id = ?1", [quiz_id], |r| r.get(0)).optional()?.unwrap_or(false))
-}
-
 /// The course's Prove it quizzes not finished yet (Writing, Ready, Failed, In progress or Grading).
 pub fn unfinished_prove_its(c: &Connection, course_id: &str) -> ApiResult<Vec<Quiz>> {
     all(

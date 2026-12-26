@@ -84,15 +84,22 @@ fn open(status: PrimingSessionStatus) -> bool {
     matches!(status, PrimingSessionStatus::Preparing | PrimingSessionStatus::Ready)
 }
 
-/// Every unit's plan level now: the session's belief where it has one, else the unit's stored prior.
+/// Every unit's plan level now: the session's belief where it has one, else Known once it is mastered or tested out,
+/// else its stored prior.
 fn levels(s: &Snapshot, beliefs: &[UnitBelief]) -> Vec<(Id, Option<Familiarity>)> {
     s.units
         .iter()
         .map(|u| {
             let belief = beliefs.iter().find(|b| b.unit_id == u.id).and_then(|b| b.level);
-            (u.id.clone(), belief.or_else(|| u.prior.as_ref().map(|p| p.level)))
+            let stored = || if proven(u) { Some(Familiarity::Known) } else { u.prior.as_ref().map(|p| p.level) };
+            (u.id.clone(), belief.or_else(stored))
         })
         .collect()
+}
+
+/// Mastered by its checkpoint, or tested out.
+fn proven(u: &Unit) -> bool {
+    u.mastered_at.is_some() || u.tested_out
 }
 
 fn stored_levels(s: &Snapshot) -> Vec<(Id, Option<Familiarity>)> {
@@ -375,7 +382,14 @@ pub async fn start(app: &AppRef, course_id: String, input: StartPriming) -> ApiR
             let view = s.view();
             sweep(&tx, &s)?;
             let bank = fresh_bank(&tx, &s)?;
-            let beliefs = core::start(&view, &scope);
+            // A course placed before, or units picked by hand, is checked again: what is mastered is asked about too.
+            let open_before = db::open_sessions(&tx, &course_id)?;
+            let placed = open_before.first().map_or(s.course.priming, |old| old.previous) == PrimingStatus::Done;
+            let beliefs = if placed || !input.unit_ids.is_empty() {
+                core::check_again(&view, &scope)
+            } else {
+                core::start(&view, &scope)
+            };
             // Questions need an agent only to write what the bank lacks.
             let have: HashSet<&str> = bank.iter().map(|q| q.unit_id.as_str()).collect();
             // Units being written right now (a prefetch after the Builder) count as covered: they will land.
@@ -397,7 +411,7 @@ pub async fn start(app: &AppRef, course_id: String, input: StartPriming) -> ApiR
                 )));
             }
             let mut abandoned = Vec::new();
-            for mut old in db::open_sessions(&tx, &course_id)? {
+            for mut old in open_before {
                 let same: HashSet<&Id> = old.unit_ids.iter().collect();
                 if old.mode == mode && same == scope.iter().collect::<HashSet<_>>() {
                     // Pressing Start again (or after a reload) resumes it.
@@ -751,11 +765,17 @@ fn seeded(card: &Card, course: &Course, p: &Params, now: Ms) -> Option<Memory> {
     (card.memory.reps == 0).then(|| fsrs::seed_known(&card.memory, now, p, course.exam_at, fsrs::seed(&card.id)))
 }
 
-/// Sets a unit's prior and keeps its cards in step: becoming Known seeds its never-reviewed cards; leaving Known
+/// Sets a unit's prior and keeps the unit and its cards in step: a level below Known is newer than whatever mastered
+/// it, so the unit is to learn again, from the start; becoming Known seeds its never-reviewed cards; leaving Known
 /// puts the seeded cards still unreviewed back to New. Answers whether any card changed.
 fn set_prior(c: &Connection, course: &Course, unit: &mut Unit, prior: Option<Prior>, now: Ms) -> ApiResult<bool> {
     let was_known = unit.prior.as_ref().is_some_and(|p| p.level == Familiarity::Known);
     let is_known = prior.as_ref().is_some_and(|p| p.level == Familiarity::Known);
+    if proven(unit) && prior.is_some() && !is_known {
+        unit.mastered_at = None;
+        unit.tested_out = false;
+        unit.started_at = None;
+    }
     unit.prior = prior;
     db::update_unit(c, unit)?;
     let mut cards_changed = false;
@@ -798,12 +818,21 @@ pub async fn finish(app: &AppRef, session_id: String) -> ApiResult<PrimingResult
             }
             let ready_before = ready_day(&plan_of(&tx, &s)?, &s.course);
             let now = now_ms();
+            let answers = db::session_answers(&tx, &row.id)?;
             let (mut known, mut partial, mut new) = (0u32, 0u32, 0u32);
+            let mut back = Vec::new();
             for (unit_id, prior) in core::finish(&row.beliefs, now) {
                 let Some(unit) = s.unit(&unit_id) else { continue };
-                // Real progress is never downgraded.
-                if unit.mastered_at.is_some() || unit.tested_out {
-                    continue;
+                if proven(unit) {
+                    // What a quiz proved is taken back by a miss newer than it, or by the learner's own word.
+                    let missed = answers.iter().filter(|a| a.unit_id == unit_id && !a.correct).map(|a| a.at).max();
+                    let quizzes = s.checkpoints.iter().filter(|r| r.unit_id == unit_id && r.passed).map(|r| r.at);
+                    let passed = quizzes.chain(unit.mastered_at).max();
+                    let unlearned = prior.source == PriorSource::SelfRated || missed > passed;
+                    if prior.level == Familiarity::Known || !unlearned {
+                        continue;
+                    }
+                    back.push(unit_id.clone());
                 }
                 // Not reached this time (stopped early, or a session opened again by mistake): what an earlier
                 // session or the learner found stays.
@@ -829,9 +858,9 @@ pub async fn finish(app: &AppRef, session_id: String) -> ApiResult<PrimingResult
             db::update_course(&tx, &course)?;
             // Answers on questions that went stale since still show (their questions are kept).
             let full_bank = db::bank(&tx, &row.course_id)?;
-            let confident_misses: Vec<ConfidentMiss> = db::session_answers(&tx, &row.id)?
-                .into_iter()
-                .filter(confident_miss)
+            let confident_misses: Vec<ConfidentMiss> = answers
+                .iter()
+                .filter(|a| confident_miss(a))
                 .filter_map(|a| {
                     let q = full_bank.iter().find(|q| q.id == a.question_id)?;
                     Some(ConfidentMiss {
@@ -854,6 +883,7 @@ pub async fn finish(app: &AppRef, session_id: String) -> ApiResult<PrimingResult
                     known,
                     partial,
                     new,
+                    back,
                     confident_misses,
                     prove_it_quiz_id: None,
                     ready_before,
@@ -963,11 +993,7 @@ fn unproven(s: &Snapshot) -> Vec<Id> {
     graph::topo_order(&s.units, &s.prereqs)
         .into_iter()
         .filter(|id| {
-            s.unit(id).is_some_and(|u| {
-                !u.tested_out
-                    && u.mastered_at.is_none()
-                    && u.prior.as_ref().is_some_and(|p| p.level == Familiarity::Known)
-            })
+            s.unit(id).is_some_and(|u| !proven(u) && u.prior.as_ref().is_some_and(|p| p.level == Familiarity::Known))
         })
         .collect()
 }
@@ -1066,31 +1092,23 @@ pub(crate) fn refresh_prove_it_later(app: &AppRef, course_id: &str) {
     });
 }
 
-/// Per-unit grading of a finished Prove it quiz (called inside `settle_in`'s transaction): a unit at or above the
-/// pass mark is tested out (prior Proven); below, it becomes Partial with the objectives it missed, and the cards
-/// seeded for it that are still unreviewed go back to New. Answers whether cards changed.
-pub fn grade_prove_it(c: &Connection, q: &Quiz, now: Ms) -> ApiResult<bool> {
-    let mut cards_changed = false;
+/// Per-unit grading of a finished placement quiz, Prove it included (called inside `settle_in`'s transaction). A unit
+/// at or above the pass mark on its own questions is tested out (prior Proven). Below, it is Partial with the
+/// objectives it missed, to learn again even if it was mastered or tested out. A unit it asked nothing about stays as
+/// it was.
+pub fn grade_placement(c: &Connection, q: &Quiz, now: Ms) -> ApiResult<()> {
+    let course = db::course(c, &q.course_id)?;
     for unit_id in &q.config.unit_ids {
         let mut unit = match db::unit(c, unit_id) {
             Ok(u) => u,
             Err(e) if e.status == axum::http::StatusCode::NOT_FOUND => continue,
             Err(e) => return Err(e),
         };
-        if unit.tested_out || unit.mastered_at.is_some() {
-            continue;
-        }
-        let scored: Vec<(&Question, f64)> = q
-            .questions
-            .iter()
-            .filter(|x| &x.unit_id == unit_id && cram_core::quiz::counts(q, &x.id))
-            .map(|x| (x, q.answers.iter().find(|a| a.question_id == x.id).and_then(|a| a.score).unwrap_or(0.0)))
-            .collect();
-        if scored.is_empty() {
-            continue;
-        }
-        let score = scored.iter().map(|(_, s)| s).sum::<f64>() / scored.len() as f64;
+        let Some(score) = cram_core::quiz::unit_score(q, unit_id) else { continue };
         if score >= q.config.pass_mark {
+            if proven(&unit) {
+                continue;
+            }
             unit.tested_out = true;
             unit.prior = Some(Prior {
                 level: Familiarity::Known,
@@ -1101,26 +1119,22 @@ pub fn grade_prove_it(c: &Connection, q: &Quiz, now: Ms) -> ApiResult<bool> {
             db::update_unit(c, &unit)?;
         } else {
             let mut missed: Vec<String> = Vec::new();
-            for (x, s) in &scored {
+            for x in q.questions.iter().filter(|x| &x.unit_id == unit_id && cram_core::quiz::counts(q, &x.id)) {
+                let s = q.answers.iter().find(|a| a.question_id == x.id).and_then(|a| a.score).unwrap_or(0.0);
                 let o = x.objective.trim();
-                if *s < q.config.pass_mark && !o.is_empty() && !missed.iter().any(|m| m == o) {
+                if s < q.config.pass_mark && !o.is_empty() && !missed.iter().any(|m| m == o) {
                     missed.push(o.to_owned());
                 }
             }
             if missed.is_empty() {
                 missed = unit.objectives.clone();
             }
-            unit.prior = Some(Prior {
-                level: Familiarity::Partial,
-                source: PriorSource::Proven,
-                missed_objectives: missed,
-                at: now,
-            });
-            db::update_unit(c, &unit)?;
-            cards_changed |= reset_seeded(c, &unit.id, now)?;
+            let prior =
+                Prior { level: Familiarity::Partial, source: PriorSource::Proven, missed_objectives: missed, at: now };
+            set_prior(c, &course, &mut unit, Some(prior), now)?;
         }
     }
-    Ok(cards_changed)
+    Ok(())
 }
 
 // ───────────────────────────── the question bank ─────────────────────────────
@@ -1138,11 +1152,8 @@ pub fn after_builder_turn(app: &AppRef, chat_id: &str) {
                 let s = Snapshot::load(c, &row.chat.course_id)?;
                 let have: HashSet<Id> = fresh_bank(c, &s)?.into_iter().map(|q| q.unit_id).collect();
                 let (course, units) = (s.course, s.units);
-                let missing: Vec<Id> = units
-                    .iter()
-                    .filter(|u| !u.tested_out && u.mastered_at.is_none() && !have.contains(&u.id))
-                    .map(|u| u.id.clone())
-                    .collect();
+                let missing: Vec<Id> =
+                    units.iter().filter(|u| !proven(u) && !have.contains(&u.id)).map(|u| u.id.clone()).collect();
                 Ok((row.chat.role, course, missing))
             })
             .await;

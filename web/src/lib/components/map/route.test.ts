@@ -90,6 +90,14 @@ test('units with no edges between them get one direct line instead', () => {
 	assert.deepEqual(r, { here: 'a', next: 'b', edges: [], direct: true });
 });
 
+test('a unit you know is never what is next, so once you know them all nothing is', () => {
+	const units = [u('a', 'known'), u('b', 'known'), u('c', 'ready')];
+	const prereqs = [p('a', 'b'), p('b', 'c')];
+	assert.equal(studyRoute({ units, prereqs, ...none }).next, 'c');
+	const all = units.map((x) => u(x.id, 'known'));
+	assert.deepEqual(studyRoute({ units: all, prereqs, ...none }), { here: null, next: null, edges: [], direct: false });
+});
+
 test('a finished course has nothing next, and no path', () => {
 	const units = [u('a', 'mastered', 1), u('b', 'mastered', 2)];
 	const r = studyRoute({ units, prereqs: [p('a', 'b')], last: ['b'], planned: [] });

@@ -24,6 +24,7 @@
 	import Staircase from '#lib/components/levels/Staircase.svelte';
 	import { touched } from '#lib/levels.ts';
 	import { nextOpen, tally } from '#lib/quizflags.ts';
+	import { opened, placed } from '#lib/placement.ts';
 	import { byObjective, weakest } from '#lib/habits.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
@@ -440,14 +441,12 @@
 	const pending = $derived(quiz?.answers.filter((a) => a.gradedBy === 'pending').length ?? 0);
 	const objectives = $derived(byObjective(tallied.counted, answers));
 	const weak = $derived(weakest(objectives));
+	/** A placement decides each unit on its own questions, whatever the quiz scored as a whole. */
+	const sorted = $derived(quiz?.config.kind === 'placement' ? placed(quiz) : null);
 	const unlocked = $derived.by(() => {
-		if (!quiz?.passed || !(quiz.config.kind === 'checkpoint' || quiz.config.kind === 'placement')) return [];
-		const scope = new Set(quiz.config.unitIds);
-		const kids = [...new Set(g.prereqs.filter((p) => scope.has(p.from)).map((p) => p.to))];
-		return kids.filter((id) => {
-			const s = g.states.find((x) => x.unitId === id);
-			return s && s.status !== 'locked' && !s.blockedBy.length;
-		});
+		if (!quiz) return [];
+		const asked = quiz.config.unitIds;
+		return opened(g, sorted ? sorted.out : quiz.passed && quiz.config.kind === 'checkpoint' ? asked : [], asked);
 	});
 	const misses = $derived(tallied.misses);
 	/** Misses the server already made into cards (the ones they were sure about, once the quiz settled). */
@@ -719,10 +718,14 @@
 					<div class="outcome">
 						{#if pending}
 							<p><Loader kind="spiral" size={14} label="Grading" /> {pending === 1 ? 'One written answer is' : `${pending} written answers are`} still being graded. The score settles when they’re done.</p>
-						{:else if quiz.passed && (cfg.kind === 'checkpoint' || cfg.kind === 'placement')}
-							<p class="passed"><strong>Passed.</strong> {cfg.unitIds.map(title).join(', ')} {cfg.kind === 'placement' ? 'is tested out' : 'is mastered'}.</p>
+						{:else if sorted && (sorted.out.length || sorted.learn.length)}
+							{#if sorted.out.length}<p class="passed"><strong>Tested out:</strong> {sorted.out.map(title).join(', ')}.</p>{/if}
 							{#each unlocked as id (id)}<p class="unlock">{title(id)} is unlocked.</p>{/each}
-						{:else if quiz.passed === false && (cfg.kind === 'checkpoint' || cfg.kind === 'placement')}
+							{#if sorted.learn.length}<p><strong>Still to learn:</strong> {sorted.learn.map(title).join(', ')}. Your map has {sorted.learn.length === 1 ? 'it' : 'them'} as a refresher on what you missed.</p>{/if}
+						{:else if quiz.passed && cfg.kind === 'checkpoint'}
+							<p class="passed"><strong>Passed.</strong> {cfg.unitIds.map(title).join(', ')} is mastered.</p>
+							{#each unlocked as id (id)}<p class="unlock">{title(id)} is unlocked.</p>{/each}
+						{:else if quiz.passed === false && cfg.kind === 'checkpoint'}
 							<p><strong>Not yet.</strong> Learn what you missed with the tutor, then retake it.</p>
 						{:else}
 							<p>{quizOutcome(quiz.score !== null && quiz.score >= cfg.passMark, comfort.calm)}</p>

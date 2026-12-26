@@ -11,7 +11,7 @@
 	import { api } from '#lib/api/client.ts';
 	import { message, type CourseStore } from '#lib/api/events.svelte.ts';
 	import type { Prereq, Unit, UnitStatus } from '#lib/api/bindings.ts';
-	import { LEVEL_WORD, isOpen, primable } from '#lib/priming.ts';
+	import { LEVEL_WORD, mapCells, primable } from '#lib/priming.ts';
 	import { STATUS_WORD, studiesUnit, topoOrder } from '#lib/model.ts';
 	import { lastSeen } from '#lib/last.svelte.ts';
 	import { chapterTitle, pct } from '#lib/format.ts';
@@ -25,7 +25,7 @@
 	import { VIEW_PAD, fitAllView, hiddenAbove, startView, topTy } from './view.ts';
 	import { labelSweep, moduleHues } from './hues.ts';
 	import { glowCovers, glowGrid, glowPlace, type GlowGrid, type GlowJob } from './glow.ts';
-	import { levelFill, statusFill } from './fills.ts';
+	import { fillHeight, levelFill, statusFill } from './fills.ts';
 
 	/**
 	 * The unit map: a layered DAG flowing top→bottom (what unlocks first on top, arrows point down to what it unlocks),
@@ -412,25 +412,16 @@
 
 	const title = (id: string) => g.units.find((u) => u.id === id)?.title ?? '';
 	const builderBusy = $derived(g.chats.some((c) => c.role === 'builder' && c.status === 'working'));
-	/** A unit the learner said they know (not proven yet), or one that only needs a refresher. */
-	const priorMark = (u: Unit, s: UnitStatus | undefined) =>
-		!primable(g.course) || !u.prior || u.testedOut || s === 'mastered' || s === 'fading' ? null : u.prior.level === 'known' ? 'knew' : u.prior.level === 'partial' ? 'refresh' : null;
+	/** Some of it is known: only what was missed is left to learn. */
+	const refresher = (u: Unit, s: UnitStatus | undefined) => primable(g.course) && u.prior?.level === 'partial' && !u.testedOut && s !== 'mastered' && s !== 'fading';
 	/**
-	 * While Find what you know runs (in the dock), the map colours its units by what the session thinks so far: known in
-	 * the accent, some of it in a sparser accent (fills.ts), new left plain, the one being asked marked; units outside
-	 * it fade back.
+	 * While Find what you know is on screen in the dock, the map colours its units by what the session thinks so far:
+	 * known in the accent, some of it in a sparser accent (fills.ts), new left plain, the one being asked marked; units
+	 * outside it fade back, and the route steps aside.
 	 */
-	const session = $derived(isOpen(store.priming.value) ? store.priming.value : null);
-	const asking = $derived(session?.feedback?.question.unitId ?? session?.current?.unitId ?? null);
-	const cells = $derived(
-		session
-			? new Map(session.beliefs.map((b) => [b.unitId, { level: b.level, inferred: b.source === 'inferred', asking: b.unitId === asking }]))
-			: null
-	);
-	// the route steps aside while Find what you know is on screen in the dock, asking about units
-	const asked = $derived(!!cells && ui.dock.isOpen(store.id) && ui.dock.at(store.id).active === viewTab('priming'));
-	const hereId = $derived(asked ? null : route.here);
-	const nextId = $derived(asked ? null : route.next);
+	const cells = $derived(mapCells(store.priming.value, ui.dock.isOpen(store.id) && ui.dock.at(store.id).active === viewTab('priming')));
+	const hereId = $derived(cells ? null : route.here);
+	const nextId = $derived(cells ? null : route.next);
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
@@ -526,13 +517,13 @@
 		{#each g.units as u (u.id)}
 			{@const p = L.units.get(u.id)}
 			{@const s = stateOf.get(u.id)}
-			{@const mark = priorMark(u, s?.status)}
+			{@const refresh = refresher(u, s?.status)}
 			{@const c = cells?.get(u.id)}
 			{#if p}
 				<div
 					class="unit {c ? `prime ${c.asking ? 'asking' : (c.level ?? 'unknown')}` : (s?.status ?? 'ready')}"
-					class:knew={!cells && mark === 'knew'}
-					class:refresh={!cells && mark === 'refresh'}
+					class:knew={!cells && s?.status === 'known'}
+					class:refresh={!cells && refresh}
 					class:outside={!!cells && !c}
 					class:from={from === u.id}
 					class:here={hereId === u.id}
@@ -549,7 +540,7 @@
 					aria-pressed={ui.selected.includes(u.id)}
 					aria-label={c
 						? `${u.title}: ${c.asking ? 'being asked now' : c.level ? LEVEL_WORD[c.level] : 'not known yet'}${c.inferred ? ', from your other answers' : ''}`
-						: `${u.title}: ${hereId === u.id ? 'you are here, ' : nextId === u.id ? (hereId ? 'next, ' : 'start here, ') : ''}${s ? STATUS_WORD[s.status] : 'Ready'}${mark === 'knew' ? ', you knew it, Prove it pending' : mark === 'refresh' ? ', refresher only' : ''}, mastery ${pct(s?.mastery ?? 0)}${s?.cardsDue ? ', cards ready to review' : ''}`}
+						: `${u.title}: ${hereId === u.id ? 'you are here, ' : nextId === u.id ? (hereId ? 'next, ' : 'start here, ') : ''}${s ? STATUS_WORD[s.status] : 'Ready'}${s?.status === 'known' ? ', nothing left to learn, Prove it pending' : refresh ? ', refresher only' : ''}, mastery ${pct(s?.mastery ?? 0)}${s?.cardsDue ? ', cards ready to review' : ''}`}
 					onpointerdown={(e) => unitDown(e, u.id)}
 					onpointermove={unitMove}
 					onpointerup={unitUp}
@@ -566,7 +557,7 @@
 						{/if}
 					{:else}
 						{@const f = statusFill(s?.status)}
-						<div class="level" style:block-size={`${Math.round((s?.mastery ?? 0) * 100)}%`}>
+						<div class="level" style:block-size={`${Math.round(fillHeight(s) * 100)}%`}>
 							<DitherFill ramp="up" from={0.06} to={f.to} cell={3} colors={[ink[f.ink]]} opacity={0.42} />
 						</div>
 					{/if}
@@ -577,7 +568,7 @@
 							{:else}
 								{#if s?.status === 'locked'}<Lock size={11} aria-hidden="true" />{/if}
 								{s ? STATUS_WORD[s.status] : 'Ready'}
-								{#if mark}<span class="mark">· {mark === 'knew' ? 'knew it' : 'refresher'}</span>{/if}
+								{#if refresh}<span class="mark">· refresher</span>{/if}
 							{/if}
 							{#if u.pos}<Pin size={10} aria-label="Pinned" />{/if}
 						</span>
@@ -825,12 +816,12 @@
 		box-shadow: 0 16px 36px -12px oklch(0 0 0 / 0.7);
 		z-index: 2;
 	}
-	/* a prior the plan acts on */
+	/* known, not proven yet */
 	.unit.knew {
 		border-style: dashed;
 		border-color: var(--dx-accent);
 	}
-	.knew .mark {
+	.knew .status {
 		color: var(--dx-accent-ink);
 	}
 	.refresh .mark {

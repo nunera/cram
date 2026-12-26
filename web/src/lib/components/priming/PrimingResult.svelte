@@ -1,5 +1,6 @@
 <script lang="ts">
 	import BadgeCheck from '@lucide/svelte/icons/badge-check';
+	import Undo2 from '@lucide/svelte/icons/undo-2';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import Button from '#lib/dx/Button.svelte';
 	import { dissolve } from '#lib/dx/dither.ts';
@@ -14,8 +15,8 @@
 
 	/**
 	 * What a finished session found: how the units sorted (live, so a level changed here or on the map counts), the
-	 * plan change in one line, the answers the learner was sure of and missed, the units to change by hand, and the
-	 * way on to the plan.
+	 * plan change in one line, the mastered units it put back to learn, the answers the learner was sure of and missed,
+	 * the units to change by hand, and the way on to the plan.
 	 */
 	let { store, result, onplan, onclose }: { store: CourseStore; result: PrimingResult; onplan: () => void; onclose: () => void } = $props();
 
@@ -43,6 +44,7 @@
 	});
 	const ready = $derived(readyLine(result.readyBefore, result.readyAfter));
 	const title = (id: string) => g.units.find((u) => u.id === id)?.title ?? 'A unit';
+	const back = $derived(result.back.filter((id) => levels.has(id) && levels.get(id) !== 'known'));
 
 	let changing = $state(false);
 	async function rate(unitId: string, level: Familiarity) {
@@ -69,6 +71,15 @@
 	<div class="plan">
 		<p class="num"><strong>{planLine(result.session.planMinutesBefore, result.session.planMinutesNow, true)}.</strong>{#if ready}&nbsp;{ready}{/if}</p>
 	</div>
+
+	{#if back.length}
+		<p class="prove">
+			<Undo2 size={16} aria-hidden="true" />
+			<span>
+				Back on your map to learn: <strong>{back.map(title).join(', ')}</strong>. You had mastered {back.length === 1 ? 'it' : 'them'}; this time {back.length === 1 ? 'it wasn’t' : 'they weren’t'} all there.
+			</span>
+		</p>
+	{/if}
 
 	{#if counts.prove}
 		<p class="prove">

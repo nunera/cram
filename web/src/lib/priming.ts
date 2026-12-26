@@ -19,6 +19,24 @@ export function isOpen(s: PrimingSession | null | undefined): s is PrimingSessio
 	return !!s && (s.status === 'preparing' || s.status === 'ready' || s.status === 'failed');
 }
 
+/** How the map shows a unit while a session is on screen: what the session thinks of it so far. */
+export type MapCell = { level: Familiarity | null; inferred: boolean; asking: boolean };
+
+/**
+ * What the map colours its units by while an open session is on screen beside it (`onScreen`), else null: a session
+ * left open and out of sight never covers where the units stand.
+ */
+export function mapCells(s: PrimingSession | null | undefined, onScreen: boolean): Map<string, MapCell> | null {
+	if (!onScreen || !isOpen(s)) return null;
+	const asking = s.feedback?.question.unitId ?? s.current?.unitId ?? null;
+	return new Map(s.beliefs.map((b) => [b.unitId, { level: b.level, inferred: b.source === 'inferred', asking: b.unitId === asking }]));
+}
+
+/** Every question is answered and every unit has its level: only putting the result on the map is left. */
+export function isAnswered(s: PrimingSession): boolean {
+	return s.mode === 'questions' && s.status === 'ready' && s.answered > 0 && !s.current && !s.feedback && s.beliefs.every((b) => b.level !== null);
+}
+
 /** The key that starts (or resumes) finding what you know, anywhere in a course. */
 export const PRIME_KEY = 'F';
 
@@ -38,7 +56,7 @@ export function primeEntry(status: PrimingStatus, session: PrimingSession | null
 	return { label: 'Find what you know', hint: 'so the plan skips what you know' };
 }
 
-/** Units a session still has to place: everything not mastered or tested out (those start settled as known). */
+/** Units a first session has to place: everything not mastered or tested out (those start settled as known). */
 export function unproven(units: readonly Unit[]): Unit[] {
 	return units.filter((u) => u.masteredAt === null && !u.testedOut);
 }
@@ -58,7 +76,7 @@ export function primeMinutes(units: number, selfSort: boolean): number {
 	return Math.min(10, Math.max(3, Math.ceil(cap * 0.35)));
 }
 
-/** What a unit's saved prior says now. Mastered and tested-out units are known for good; never primed reads as new. */
+/** What is known of a unit now. Mastered and tested-out units are known; never primed reads as new. */
 export function levelNow(u: Unit): Familiarity {
 	return u.testedOut || u.masteredAt !== null ? 'known' : (u.prior?.level ?? 'new');
 }

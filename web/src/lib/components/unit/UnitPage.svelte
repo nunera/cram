@@ -312,7 +312,7 @@
 				{#if level || knewIt || unit.struggling}
 					<span class="chips">
 						{#if level}<LevelChip level={level.level} bind:open={levelOpen} controls={`${hid}-level`} />{/if}
-						{#if knewIt}<span class="dx-chip" style:--tone="var(--dx-accent-ink)" title="You said you know it; Prove it confirms it">knew it</span>{/if}
+						{#if knewIt}<span class="dx-chip" style:--tone="var(--dx-accent-ink)" title="You know it already; Prove it confirms it">known</span>{/if}
 						{#if unit.struggling}
 							<span class="dx-chip" style:--tone="var(--dx-a2)" title="You said this one is hard for you: the plan teaches it earlier and the tutor starts here"
 								><span class="dx-dot" aria-hidden="true"></span>struggling</span
