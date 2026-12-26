@@ -160,8 +160,10 @@ async fn make(
             role: ChatRole::Tutor,
             unit_ids: vec![unit.id.clone()],
             message,
+            excerpt: String::new(),
             effort: None,
         },
+        Vec::new(),
     )
     .await?;
     let id = unit.id.clone();

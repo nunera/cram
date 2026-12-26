@@ -995,8 +995,10 @@ async fn the_tutor_asks_a_checked_question_and_hears_the_answer() {
             role: ChatRole::Tutor,
             unit_ids: vec![unit.id.clone()],
             message: "Test me again on that.".into(),
+            excerpt: String::new(),
             effort: None,
         },
+        vec![],
     )
     .await
     .expect("chat");

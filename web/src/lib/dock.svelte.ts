@@ -36,7 +36,8 @@ function savedDraft(v: unknown): NewChatDraft | null {
 	if (!v || typeof v !== 'object') return null;
 	const d = v as Partial<NewChatDraft>;
 	if (!ROLES.includes(d.role!) || !Array.isArray(d.unitIds)) return null;
-	return { role: d.role!, unitIds: d.unitIds.filter((u): u is string => typeof u === 'string') };
+	const unitIds = d.unitIds.filter((u): u is string => typeof u === 'string');
+	return { role: d.role!, unitIds, ...(typeof d.excerpt === 'string' && { excerpt: d.excerpt }) };
 }
 
 function saved(): Record<string, CourseDock> {

@@ -3150,6 +3150,12 @@ export function createFixture(): Api {
 	/** Pictures sent in this demo session, by `ChatImage` name (the seeded one is `DEMO_PICTURE`). */
 	const pictureUrls = new Map<string, string>();
 
+	/** What the demo's agent says first to a message with pictures. */
+	const sawPictures = (pictures: Blob[]) =>
+		pictures.length
+			? `I can see your ${pictures.length === 1 ? 'picture' : `${pictures.length} pictures`}. In the demo I can’t read them, but the real tutor works from what’s in them: the problem, your steps, where it went wrong.\n\n`
+			: '';
+
 	function learner(chat: Chat, text: string, pictures: Blob[] = []) {
 		const mid = id('m');
 		const images = pictures.map((p, i) => {
@@ -4546,17 +4552,18 @@ export function createFixture(): Api {
 			const plans = new Map(db.messages.filter((m) => m.outline && mine.has(m.chatId)).map((m) => [m.chatId, m.outline!]));
 			return [...plans].map(([chatId, o]) => ({ chatId, current: o.current, steps: o.steps.length }));
 		},
-		async createChat(b) {
+		async createChat(b, pictures = []) {
 			await tick();
 			const units = b.unitIds.map((u) => db.units.find((x) => x.id === u)?.title).filter(Boolean);
+			const asked = b.message || pictures.length;
 			const c: Chat = {
 				id: id('chat'),
 				courseId: b.courseId,
-				title: units[0] ?? (b.role === 'tutor' ? (b.message ? `Learning ${b.message}` : 'Tutor') : b.role === 'guide' ? 'Ask anything' : 'New chat'),
+				title: (b.excerpt && b.message) || (units[0] ?? (b.role === 'tutor' ? (b.message ? `Learning ${b.message}` : 'Tutor') : b.role === 'guide' ? 'Ask anything' : 'New chat')),
 				role: b.role,
 				unitIds: b.unitIds,
 				parentId: null,
-				excerpt: '',
+				excerpt: b.excerpt ?? '',
 				branchMessageId: null,
 				effort: b.effort ?? db.courses.find((x) => x.id === b.courseId)?.settings.effort ?? 'normal',
 				style: null,
@@ -4568,10 +4575,10 @@ export function createFixture(): Api {
 			};
 			db.chats.push(c);
 			emit({ type: 'chatCreated', chat: clone(c) });
-			if (b.message) learner(c, b.message);
+			if (asked) learner(c, b.message, pictures);
 			if (b.message) attachTopic(c, b.message);
 			if (b.role === 'tutor' && course(b.courseId).quick) void quickTutor(c);
-			else if (b.message) void reply(c, cannedReply(c, b.message));
+			else if (asked) void reply(c, sawPictures(pictures) + cannedReply(c, b.message));
 			else if (b.role === 'tutor' && !b.unitIds.length) void reply(c, openTutorAsk(c));
 			else if (b.role === 'tutor' && missedQuiz(c)) void quizTutor(c, missedQuiz(c)!);
 			else if (b.role === 'tutor') void reply(c, cannedReply(c, ''));
@@ -4621,10 +4628,7 @@ export function createFixture(): Api {
 			learner(c, b.text, pictures);
 			attachTopic(c, b.text);
 			const quiz = c.role === 'tutor' && b.text.startsWith('I took “') ? missedQuiz(c) : undefined;
-			const seen = pictures.length
-				? `I can see your ${pictures.length === 1 ? 'picture' : `${pictures.length} pictures`}. In the demo I can’t read them, but the real tutor works from what’s in them: the problem, your steps, where it went wrong.\n\n`
-				: '';
-			void (quiz ? quizTutor(c, quiz) : reply(c, seen + cannedReply(c, b.text)));
+			void (quiz ? quizTutor(c, quiz) : reply(c, sawPictures(pictures) + cannedReply(c, b.text)));
 		},
 		async justTellMe(cid) {
 			await tick();

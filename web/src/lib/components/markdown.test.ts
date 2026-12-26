@@ -23,6 +23,13 @@ test('a block in an unknown language is still highlighted by guessing', () => {
 	assert.match(html, /<span class="hljs-keyword">def<\/span>/);
 });
 
+test('a formula carries the TeX it was written in, so a passage with math in it can be read back', () => {
+	assert.match(render('So $f(x_i^*)$ is a height.'), /<span data-tex="f\(x_i\^\*\)" class="katex">/);
+	assert.match(render('$$\\int_a^b f(x)\\,dx$$'), /<span data-tex="\\int_a\^b f\(x\)\\,dx" class="katex-display">/);
+	assert.match(render('If $a<b$ and "$c$"'), /data-tex="a&lt;b"/);
+	assert.match(render('Broken: $\\frac{1$'), /<span data-tex="\\frac\{1" class="katex-error"/);
+});
+
 test('a plain text block stays plain', () => {
 	const html = render('```text\nif you can, return early\n```');
 	assert.equal(html.trim(), '<pre><code class="hljs language-text">if you can, return early</code></pre>');

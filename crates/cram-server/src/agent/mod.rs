@@ -448,9 +448,10 @@ mod tests {
             role: ChatRole::Guide,
             unit_ids: vec![],
             message: String::new(),
+            excerpt: String::new(),
             effort: None,
         };
-        let chat = chat::create(&app, new).await.expect("chat");
+        let chat = chat::create(&app, new, vec![]).await.expect("chat");
         let (cid, chid) = (course.id.clone(), chat.id.clone());
         let (chat, course) = app
             .db
@@ -509,11 +510,12 @@ mod tests {
             role: ChatRole::Guide,
             unit_ids: vec![],
             message: String::new(),
+            excerpt: String::new(),
             effort,
         };
-        let default = chat::create(&app, new(None)).await.expect("chat");
+        let default = chat::create(&app, new(None), vec![]).await.expect("chat");
         assert_eq!(default.effort, Effort::ExtraHigh, "the course default");
-        let max = chat::create(&app, new(Some(Effort::Max))).await.expect("chat");
+        let max = chat::create(&app, new(Some(Effort::Max)), vec![]).await.expect("chat");
         assert_eq!(max.effort, Effort::Max, "the override");
         let id = max.id.clone();
         let stored = app.db.call(move |c| crate::db::chat(c, &id)).await.expect("stored");
@@ -556,9 +558,10 @@ mod tests {
             role: ChatRole::Guide,
             unit_ids: vec![],
             message: "Where do people go wrong here?".into(),
+            excerpt: String::new(),
             effort: None,
         };
-        let err = chat::create(&app, new).await.expect_err("this omp never gets ready");
+        let err = chat::create(&app, new, vec![]).await.expect_err("this omp never gets ready");
         assert_eq!(err.status, axum::http::StatusCode::SERVICE_UNAVAILABLE);
         let cid = course.id.clone();
         let chats = app.db.call(move |c| crate::db::chats(c, &cid)).await.expect("chats");
@@ -574,9 +577,10 @@ mod tests {
             role: ChatRole::Guide,
             unit_ids: vec![],
             message: String::new(),
+            excerpt: String::new(),
             effort: None,
         };
-        let chat = chat::create(&app, new).await.expect("chat");
+        let chat = chat::create(&app, new, vec![]).await.expect("chat");
         assert_eq!(chat.title, "Questions");
         let to = |role| contract::ChatPatch { role: Some(role), ..Default::default() };
         let builder = chat::patch(&app, chat.id.clone(), to(ChatRole::Builder)).await.expect("switched");

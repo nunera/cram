@@ -168,6 +168,12 @@ Rewrite keeps every one whose words are still there, wherever they moved; a high
 under the Detailed notes, "Highlights no longer in the notes", with Remove (crossed-out words that are gone just go).
 Both are drawn with the CSS Custom Highlight API, so the notes' own markup never changes.
 
+**Ask tutor.** The bar over a selection has a third button, in the Summary too: it opens a new tutor chat on the unit in
+the dock, with the passage on top and the cursor in its box. Nothing runs until a question is sent; the tutor then gets
+the passage with it, and answers that before anything else. The passage is read off the page as Markdown
+(`web/src/lib/passage.ts`), a formula or a figure whole and as it was written: `markdown.ts` leaves the TeX on a
+formula (`data-tex`), a figure carries its source (`data-figure`). A selection in a chat is read the same way.
+
 **Print with blanks.** Print (or the browser's own print on the unit page) puts the Detailed notes on paper, whatever
 form is on screen: prose and figures as they are; a worked example keeps its first step and each step's why, its other
 steps are blanks; a predict-the-output's output, an explain-it-back's key points (one blank each) and the order of

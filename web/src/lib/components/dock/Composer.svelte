@@ -113,7 +113,6 @@
 
 	/** A pasted picture (a screenshot, a copied photo) joins the draft; pasted words paste as usual. */
 	function paste(e: ClipboardEvent) {
-		if (!session.takesPictures) return;
 		const data = e.clipboardData;
 		const listed = picturesIn(data?.files);
 		// some browsers list a pasted picture only among the items
@@ -157,9 +156,7 @@
 			<button type="button" class="dx-icon attach" aria-label="More: picture, dictation, effort" aria-expanded={more} title="Picture, dictation, effort" onclick={() => (more = !more)}><Plus /></button>
 			{#if more}
 				<div class="menu dx-pane dx-raised" role="menu" aria-label="Picture, dictation, effort">
-					{#if session.takesPictures}
-						<button type="button" role="menuitem" class="item" title={full ? `Up to ${MAX_PICTURES} pictures` : 'Add a picture (or paste one)'} disabled={session.locked || full} onclick={() => { more = false; picker?.click(); }}><ImagePlus size={14} /> Add a picture</button>
-					{/if}
+					<button type="button" role="menuitem" class="item" title={full ? `Up to ${MAX_PICTURES} pictures` : 'Add a picture (or paste one)'} disabled={session.locked || full} onclick={() => { more = false; picker?.click(); }}><ImagePlus size={14} /> Add a picture</button>
 					{#if speech.supported}
 						<button
 							type="button"
@@ -175,7 +172,7 @@
 				</div>
 			{/if}
 		</div>
-		{#if session.takesPictures}<input bind:this={picker} type="file" accept="image/*" multiple hidden onchange={picked} />{/if}
+		<input bind:this={picker} type="file" accept="image/*" multiple hidden onchange={picked} />
 		{#if phase !== 'idle'}
 			<span class="wave" aria-label="Listening" style:--lv={level}>{#each { length: 24 } as _, i (i)}<i style:--i={i}></i>{/each}</span>
 		{/if}

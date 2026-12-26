@@ -17,6 +17,7 @@ use cram_core::share::MAX_BUNDLE_BYTES;
 use futures_util::{Stream, StreamExt};
 use rust_embed::RustEmbed;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
@@ -105,7 +106,7 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .route("/courses/{id}/sheet", get(cram_sheet).post(regenerate_sheet))
         .route("/courses/{id}/chats", get(chats))
         .route("/courses/{id}/lessons", get(lessons))
-        .route("/chats", post(create_chat))
+        .route("/chats", post(create_chat).layer(DefaultBodyLimit::max(chat_images::MAX_MESSAGE_BYTES + 1024 * 1024)))
         .route("/chats/{id}", patch(patch_chat).delete(delete_chat))
         .route(
             "/chats/{id}/messages",
@@ -778,8 +779,10 @@ async fn lessons(State(app): S, Path(id): Path<String>) -> J<Vec<LessonProgress>
     Ok(Json(progress))
 }
 
-async fn create_chat(State(app): S, Json(b): Json<NewChat>) -> J<Chat> {
-    Ok(Json(chat::create(&app, b).await?))
+/// `POST /chats` (multipart): the `chat` field (`NewChat` as JSON) and its first message's pictures.
+async fn create_chat(State(app): S, form: Multipart) -> J<Chat> {
+    let (input, pictures) = with_pictures(form, "chat").await?;
+    Ok(Json(chat::create(&app, input, pictures).await?))
 }
 
 async fn patch_chat(State(app): S, Path(id): Path<String>, Json(b): Json<ChatPatch>) -> J<Chat> {
@@ -802,8 +805,18 @@ async fn messages(State(app): S, Path(id): Path<String>) -> J<Vec<ChatMessage>> 
     ))
 }
 
-/// `POST /chats/{id}/messages` (multipart): the `message` field (`SendMessage` as JSON) and up to six `image` files.
-async fn send(State(app): S, Path(id): Path<String>, mut form: Multipart) -> ApiResult<StatusCode> {
+/// `POST /chats/{id}/messages` (multipart): the `message` field (`SendMessage` as JSON) and its pictures.
+async fn send(State(app): S, Path(id): Path<String>, form: Multipart) -> ApiResult<StatusCode> {
+    let (input, pictures): (SendMessage, _) = with_pictures(form, "message").await?;
+    chat::send(&app, &id, input.text, pictures).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+/// A message's form: the JSON field `name`, and up to six `image` files.
+async fn with_pictures<T: DeserializeOwned>(
+    mut form: Multipart,
+    name: &str,
+) -> ApiResult<(T, Vec<chat_images::Picture>)> {
     let bad = |e: axum::extract::multipart::MultipartError| {
         if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
             chat_images::too_big()
@@ -811,12 +824,12 @@ async fn send(State(app): S, Path(id): Path<String>, mut form: Multipart) -> Api
             ApiErr::bad(format!("The message broke off: {e}"))
         }
     };
-    let mut input: Option<SendMessage> = None;
+    let mut input: Option<T> = None;
     let mut files: Vec<Vec<u8>> = Vec::new();
     let mut total = 0;
     while let Some(mut field) = form.next_field().await.map_err(bad)? {
         match field.name() {
-            Some("message") => {
+            Some(n) if n == name => {
                 let text = field.text().await.map_err(bad)?;
                 input = Some(serde_json::from_str(&text).map_err(|e| ApiErr::bad(format!("The message: {e}")))?);
             }
@@ -834,10 +847,8 @@ async fn send(State(app): S, Path(id): Path<String>, mut form: Multipart) -> Api
             _ => {}
         }
     }
-    let input = input.ok_or_else(|| ApiErr::bad("Say something, or add a picture (form field `message`)."))?;
-    let pictures = chat_images::check_all(&files)?;
-    chat::send(&app, &id, input.text, pictures).await?;
-    Ok(StatusCode::ACCEPTED)
+    let input = input.ok_or_else(|| ApiErr::bad(format!("The message has no form field `{name}`.")))?;
+    Ok((input, chat_images::check_all(&files)?))
 }
 
 /// A picture from one of the chat's messages (`ChatImage::name`), from its course folder.

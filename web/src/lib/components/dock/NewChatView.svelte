@@ -4,6 +4,7 @@
 	import { ui } from '#lib/ui.svelte.ts';
 	import Attached from './Attached.svelte';
 	import Composer from './Composer.svelte';
+	import Passage from './Passage.svelte';
 	import RoleButton from './RoleButton.svelte';
 	import { NewChatSession } from './new-chat-session.svelte.ts';
 	import { withRole, type NewChatDraft } from './new-chat.ts';
@@ -12,7 +13,8 @@
 
 	/**
 	 * A new chat in its dock tab, before its first message: the role button and the attached units on top (both
-	 * change the draft), the message box at the foot with the cursor in it. Sending creates the chat.
+	 * change the draft), the passage it is about under them if it has one, the message box at the foot with the cursor
+	 * in it. Sending creates the chat.
 	 */
 	let { store, draft }: { store: CourseStore; draft: NewChatDraft } = $props();
 
@@ -34,10 +36,13 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section class="chat" aria-label="New chat" ondragover={(e) => session.dragOver(e)} ondragleave={(e) => session.dragLeave(e)} ondrop={(e) => session.drop(e)}>
 	<div class="log">
-		<p class="meta">
-			<RoleButton role={draft.role} empty onpick={(r: ChatRole) => set(withRole(draft, r))} />
-			<Attached {store} role={draft.role} unitIds={draft.unitIds} onchange={(unitIds) => set({ ...draft, unitIds })} />
-		</p>
+		<header class="head">
+			<p class="meta">
+				<RoleButton role={draft.role} empty onpick={(r: ChatRole) => set(withRole(draft, r))} />
+				<Attached {store} role={draft.role} unitIds={draft.unitIds} onchange={(unitIds) => set({ ...draft, unitIds })} />
+			</p>
+			{#if draft.excerpt}<Passage text={draft.excerpt} />{/if}
+		</header>
 		<p class="sky" aria-hidden="true">{ROLE_LABEL[draft.role]}</p>
 	</div>
 	<Composer {session} bind:el={composer} />
@@ -59,6 +64,10 @@
 		grid-template-rows: auto 1fr;
 		overflow: auto;
 		padding: 28px var(--side) 12px;
+	}
+	.head {
+		display: grid;
+		gap: 8px;
 	}
 	.meta {
 		display: flex;

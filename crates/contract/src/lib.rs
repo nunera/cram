@@ -1277,6 +1277,11 @@ pub struct NewChat {
     pub unit_ids: Vec<Id>,
     /// Optional first message from the learner.
     pub message: String,
+    /// The passage of the notes the chat is opened on ("Ask tutor"): the chat shows it, and it goes to the agent with
+    /// the first message.
+    #[serde(default)]
+    #[specta(optional)]
+    pub excerpt: String,
     /// How much effort the agent puts in; `None` = the course's setting.
     #[serde(default)]
     #[specta(optional)]

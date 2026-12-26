@@ -1,7 +1,7 @@
 // node --test: a new chat as a draft in the dock until its first message (new-chat.ts)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { attach, detach, draftFor, rolePick, startBody, withRole } from './new-chat.ts';
+import { attach, detach, draftFor, rolePick, withRole } from './new-chat.ts';
 
 test('one unit selected on the map: a Tutor on it; none or several: a Guide on all of them', () => {
 	assert.deepEqual(draftFor(['u1']), { role: 'tutor', unitIds: ['u1'] });
@@ -34,18 +34,10 @@ test('attaching: a Tutor’s unit is replaced, others gather units once each', (
 	assert.deepEqual(detach({ role: 'guide', unitIds: ['u1', 'u2'] }, 'u1'), { role: 'guide', unitIds: ['u2'] });
 });
 
-test('nothing is created until there is a first message', () => {
-	const d = { role: 'tutor' as const, unitIds: ['u1'] };
-	assert.equal(startBody('c', d, ''), null);
-	assert.equal(startBody('c', d, '   \n'), null);
-	assert.deepEqual(startBody('c', d, '  why?  ', 'max'), { courseId: 'c', role: 'tutor', unitIds: ['u1'], message: 'why?', effort: 'max' });
-});
-
-test('the first message goes to the role and units picked in the draft', () => {
-	let d = draftFor(['u1']);
-	d = withRole(d, 'builder');
-	d = attach(d, 'u2');
-	assert.deepEqual(startBody('c', d, 'split it'), { courseId: 'c', role: 'builder', unitIds: ['u1', 'u2'], message: 'split it', effort: undefined });
+test('a draft on a passage (Ask tutor in the notes) keeps it whatever role and units are picked', () => {
+	const on = { role: 'tutor' as const, unitIds: ['u1'], excerpt: 'The sum is called a Riemann sum.' };
+	const d = detach(attach(withRole(on, 'guide'), 'u2'), 'u1');
+	assert.deepEqual(d, { role: 'guide', unitIds: ['u2'], excerpt: on.excerpt });
 });
 
 test('the role button: the same role does nothing; an empty chat switches in place; one with messages opens a new chat', () => {

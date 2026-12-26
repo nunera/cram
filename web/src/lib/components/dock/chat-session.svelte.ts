@@ -35,7 +35,6 @@ export class ChatSession extends Compose {
 	get effort() {
 		return this.chat.effort;
 	}
-	readonly takesPictures = true;
 
 	res = $derived(this.store.messagesOf(this.chat.id));
 	messages = $derived(this.res.value ?? []);

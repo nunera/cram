@@ -3,9 +3,10 @@
  * when the learner sends something, so an untouched new chat never runs an agent or lands in All chats. A Tutor
  * teaches one unit or none; a Guide or a Builder takes any number.
  */
-import type { ChatRole, Effort, NewChat } from '#lib/api/bindings.ts';
+import type { ChatRole } from '#lib/api/bindings.ts';
 
-export type NewChatDraft = { role: ChatRole; unitIds: string[] };
+/** `excerpt`: the passage it is about ("Ask tutor" in the notes), shown on top and sent with the first message. */
+export type NewChatDraft = { role: ChatRole; unitIds: string[]; excerpt?: string };
 
 /** The roles, in the order the role button lists them. */
 export const ROLES: readonly ChatRole[] = ['tutor', 'guide', 'builder'];
@@ -17,7 +18,7 @@ export function draftFor(selected: readonly string[], role: ChatRole = selected.
 
 /** Another role; a Tutor keeps the first unit only. */
 export function withRole(d: NewChatDraft, role: ChatRole): NewChatDraft {
-	return { role, unitIds: role === 'tutor' ? d.unitIds.slice(0, 1) : d.unitIds };
+	return { ...d, role, unitIds: role === 'tutor' ? d.unitIds.slice(0, 1) : d.unitIds };
 }
 
 /** Attaches a unit: a Tutor's one unit is replaced, others gather each unit once. */
@@ -28,12 +29,6 @@ export function attach(d: NewChatDraft, unitId: string): NewChatDraft {
 
 export function detach(d: NewChatDraft, unitId: string): NewChatDraft {
 	return { ...d, unitIds: d.unitIds.filter((id) => id !== unitId) };
-}
-
-/** The request that creates the chat with its first message; null while there is nothing to send. */
-export function startBody(courseId: string, d: NewChatDraft, text: string, effort?: Effort): NewChat | null {
-	const message = text.trim();
-	return message ? { courseId, role: d.role, unitIds: d.unitIds, message, effort } : null;
 }
 
 /**

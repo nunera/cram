@@ -160,7 +160,7 @@
 			{#if form === 'summary' && !notes.summary}
 				<p class="dx-soft small">No Summary was written with these notes. Rewrite to try again.</p>
 			{:else if parsed?.ok}
-				<StudyNotes {unitId} notes={parsed.notes} {form}>
+				<StudyNotes {unitId} notes={parsed.notes} {form} {agentOff}>
 					{#snippet body(foot)}<NotesBody notes={parsed.notes} {form} courseId={store.id} {unitId} partFoot={foot} />{/snippet}
 				</StudyNotes>
 			{:else if parsed}

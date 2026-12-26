@@ -4,6 +4,7 @@
 	import { api } from '#lib/api/client.ts';
 	import { message } from '#lib/api/events.svelte.ts';
 	import type { NotesHighlight, NotesStudy, PartMark } from '#lib/api/bindings.ts';
+	import { passage } from '#lib/passage.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import type { Form, Notes, Part } from './notes.ts';
 	import { anchorOf, firstShaky, placeHighlights, type Placed } from './study.ts';
@@ -13,10 +14,17 @@
 	 * The notes with what you add to them: Got it / Shaky closing each part (Shaky brings the unit back in the plan,
 	 * before its next quiz), your highlights, and the words you crossed out (select words, Highlight or Cross out; click
 	 * one to take it off). Both are found again by their words, so they outlive a rewrite; in the Detailed notes the
-	 * highlights whose words are gone are listed under them. `#shaky` in the address goes to the first shaky part, open.
-	 * `body` draws the notes, with the marks as its `partFoot`.
+	 * highlights whose words are gone are listed under them. In any form, Ask tutor takes the words selected to a new
+	 * tutor chat. `#shaky` in the address goes to the first shaky part, open. `body` draws the notes, with the marks as
+	 * its `partFoot`.
 	 */
-	let { unitId, notes, form, body }: { unitId: string; notes: Notes; form: Form; body: Snippet<[Snippet<[Part, number]>]> } = $props();
+	let {
+		unitId,
+		notes,
+		form,
+		agentOff,
+		body
+	}: { unitId: string; notes: Notes; form: Form; agentOff: boolean; body: Snippet<[Snippet<[Part, number]>]> } = $props();
 
 	let study = $state<NotesStudy | null>(null);
 	$effect(() => {
@@ -93,23 +101,28 @@
 		if (painting) for (const name of [LIT, OUT]) CSS.highlights.delete(name);
 	});
 
-	/** The little bar over a selection (Highlight, Cross out), or over highlighted or crossed-out words clicked (take it off). */
-	let bar = $state<{ x: number; y: number; add: { start: number; end: number; text: string } | null; under: Placed[] } | null>(null);
+	/**
+	 * The little bar over a selection (Highlight and Cross out, not in the Summary; Ask tutor), or over highlighted or
+	 * crossed-out words clicked (take it off).
+	 */
+	let bar = $state<{ x: number; y: number; add: { start: number; end: number; text: string; range: Range } | null; under: Placed[] } | null>(null);
 	const lit = $derived(bar?.under.filter((p) => !p.crossedOut) ?? []);
 	const out = $derived(bar?.under.filter((p) => p.crossedOut) ?? []);
 	let barWidth = $state(0);
-	/** its middle, moved in from the window's edge as far as it takes to show all of it */
+	let barHeight = $state(0);
+	/** its middle and foot, moved in from the window's edges as far as it takes to show all of it (a long selection starts above) */
 	const barX = $derived(Math.max(barWidth / 2 + 8, Math.min(bar?.x ?? 0, innerWidth - barWidth / 2 - 8)));
+	const barY = $derived(Math.max(barHeight + 14, bar?.y ?? 0));
 	function selected() {
 		const sel = getSelection();
-		if (!box || !sel?.rangeCount || form === 'summary') return (bar = null);
+		if (!box || !sel?.rangeCount) return (bar = null);
 		const r = sel.getRangeAt(0);
 		if (!box.contains(r.commonAncestorContainer)) return (bar = null);
 		const map = textMap(box);
 		const start = offsetAt(map, r.startContainer, r.startOffset);
 		const end = offsetAt(map, r.endContainer, r.endOffset);
 		const under = placed.filter((p) => (start === end ? p.start <= start && start < p.end : p.start < end && p.end > start));
-		const add = start < end && map.text.slice(start, end).trim() ? { start, end, text: map.text } : null;
+		const add = start < end && map.text.slice(start, end).trim() ? { start, end, text: map.text, range: r.cloneRange() } : null;
 		if (!add && !under.length) return (bar = null);
 		const rect = add ? r.getBoundingClientRect() : (r.getClientRects()[0] ?? r.getBoundingClientRect());
 		bar = { x: rect.left + rect.width / 2, y: rect.top, add, under };
@@ -125,6 +138,14 @@
 		} catch (e) {
 			ui.say(`Couldn’t ${crossedOut ? 'cross it out' : 'highlight it'}: ${message(e)}`);
 		}
+	}
+	/** A new tutor chat beside the notes, with the passage on top and the cursor in its box; nothing runs until it is asked. */
+	function askTutor() {
+		const a = bar?.add;
+		bar = null;
+		if (!a) return;
+		ui.dock.open({ draft: { role: 'tutor', unitIds: [unitId], excerpt: passage(a.range) }, focus: true });
+		getSelection()?.removeAllRanges();
 	}
 	async function unhighlight(hs: { id: string }[]) {
 		bar = null;
@@ -169,10 +190,13 @@
 {/if}
 
 {#if bar}
-	<div class="bar" bind:offsetWidth={barWidth} style:left="{barX}px" style:top="{bar.y}px" role="toolbar" aria-label="Highlight or cross out" tabindex="-1" onpointerdown={(e) => e.preventDefault()}>
+	<div class="bar" bind:offsetWidth={barWidth} bind:offsetHeight={barHeight} style:left="{barX}px" style:top="{barY}px" role="toolbar" aria-label="Selection" tabindex="-1" onpointerdown={(e) => e.preventDefault()}>
 		{#if bar.add}
-			<button type="button" onclick={() => highlight(false)}>Highlight</button>
-			<button type="button" onclick={() => highlight(true)}>Cross out</button>
+			{#if form !== 'summary'}
+				<button type="button" onclick={() => highlight(false)}>Highlight</button>
+				<button type="button" onclick={() => highlight(true)}>Cross out</button>
+			{/if}
+			<button type="button" disabled={agentOff} title={agentOff ? 'The agents are off' : undefined} onclick={askTutor}>Ask tutor</button>
 		{/if}
 		{#if lit.length}<button type="button" onclick={() => unhighlight(lit)}>Remove highlight</button>{/if}
 		{#if out.length}<button type="button" onclick={() => unhighlight(out)}>Take the line off</button>{/if}
@@ -271,6 +295,11 @@
 	}
 	.bar button:hover {
 		background: color-mix(in oklch, var(--dx-accent) 18%, transparent);
+	}
+	.bar button:disabled {
+		opacity: 0.4;
+		background: none;
+		cursor: not-allowed;
 	}
 	@media (pointer: coarse) {
 		.bar button {
