@@ -15,9 +15,6 @@ import type { DockViewId } from './components/dock/views.ts';
 import { ROLES, type NewChatDraft } from './components/dock/new-chat.ts';
 import { theme } from './dx/theme.svelte.ts';
 
-/** The course screens that carry the dock (the course shell); from anywhere else, opening it goes to the map. */
-const SHELL = /^\/c\/[^/]+(\/(progress|tutor|cram|quizzes|settings|sources))?\/?$/;
-
 export type DockSize = 'closed' | 'side' | 'half' | 'full';
 export type OpenSize = Exclude<DockSize, 'closed'>;
 /** A tab: a chat id, `view:<id>` for a registered view, or `NEW_TAB` for the new chat not created yet. */
@@ -126,8 +123,8 @@ export class Dock {
 		else this.resize(courseId, o.size ?? (d.size === 'closed' ? d.last : d.size));
 		if (o.focus && d.active) this.focusTab = d.active;
 		this.save();
-		const here = page.url.pathname;
-		if (!here.startsWith(`/c/${courseId}`) || !SHELL.test(here)) void goto(`/c/${courseId}`);
+		// every screen in the course's shell has the dock; from anywhere else, its map
+		if (page.params.id !== courseId || !page.route.id?.includes('/(shell)')) void goto(`/c/${courseId}`);
 	}
 
 	/** The new chat's role or units changed. */
