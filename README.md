@@ -215,7 +215,7 @@ A question's **⋯** menu asks for *New one like this*, a *Harder one*, one that
 
 When a checkpoint doesn't pass, the results lead with *Learn what you missed with the tutor*: a lesson that starts from that quiz and goes over where you slipped, after which you pick what's next. *Retake* and *Make cards from my misses* sit just below.
 
-The **Quizzes** page groups them by kind, each kind in its own colour, newest first, and names each quiz after the units it covers.
+The **Quizzes** page groups them by kind, each kind in its own colour, newest first, and names each quiz after the units it covers. The trash can on a row, or **Delete this quiz** on the quiz itself, deletes it: it asks first, and levels and mastered units stay.
 
 </details>
 

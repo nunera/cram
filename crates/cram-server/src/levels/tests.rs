@@ -214,6 +214,31 @@ async fn quiz_answers_move_a_unit_up_once_misses_are_fixed_by_twins() {
 }
 
 #[tokio::test]
+async fn deleting_a_quiz_takes_it_out_of_readiness_and_leaves_levels_and_mastery() {
+    let app = app();
+    let (course, unit) = calculus(&app).await;
+    let answers: Vec<_> = (0..4).map(|i| (mcq(&unit.id, &format!("Find y′ when x = {i}")), true, false)).collect();
+    let quiz = take(&app, &course, &unit, &answers).await;
+    let uid = unit.id.clone();
+    let mastered = move |c: &mut Connection| db::update_unit(c, &Unit { mastered_at: Some(now_ms()), ..db::unit(c, &uid)? });
+    let level = level_of(&app, &unit).await.level;
+    assert!(level > 0, "four right move it up");
+    let ready = || async { app.graph(course.id.clone()).await.expect("graph").readiness.ready };
+    assert!(ready().await > 0.0);
+
+    app.delete_quiz(quiz.id.clone()).await.expect("deleted");
+    assert!(ready().await < f64::EPSILON, "its answers were all there was");
+    assert_eq!(level_of(&app, &unit).await.level, level);
+    assert!(app.delete_quiz(quiz.id).await.is_err(), "only once");
+
+    let quiz = take(&app, &course, &unit, &answers).await;
+    app.db.call(mastered).await.expect("mastered");
+    app.delete_quiz(quiz.id).await.expect("deleted");
+    let states = app.graph(course.id.clone()).await.expect("graph").states;
+    assert_eq!(states[0].status, UnitStatus::Mastered);
+}
+
+#[tokio::test]
 async fn a_miss_late_in_a_quiz_still_holds_the_unit_back() {
     let app = app();
     let (course, unit) = calculus(&app).await;

@@ -1,5 +1,7 @@
 <script lang="ts">
 	import Plus from '@lucide/svelte/icons/plus';
+	import Trash2 from '@lucide/svelte/icons/trash-2';
+	import { tick } from 'svelte';
 	import { page } from '$app/state';
 	import Button from '#lib/dx/Button.svelte';
 	import Loader from '#lib/dx/Loader.svelte';
@@ -8,6 +10,7 @@
 	import { newQuiz } from '#lib/actions.ts';
 	import { pct } from '#lib/format.ts';
 	import { planning, quizKindLabel } from '#lib/model.ts';
+	import QuizDelete from '#lib/components/study/QuizDelete.svelte';
 	import DuelButton from '#lib/components/together/DuelButton.svelte';
 	import { groupQuizzes, quizName, shortMeta } from './quizlist.ts';
 
@@ -26,7 +29,7 @@
 			auto: planning(q),
 			at: q.createdAt
 		});
-	const state = (q: Quiz) =>
+	const standing = (q: Quiz) =>
 		q.status === 'writing'
 			? planning(q)
 				? 'Planning the questions'
@@ -46,9 +49,25 @@
 									: q.config.kind === 'checkpoint' || q.config.kind === 'placement'
 										? 'Not yet'
 										: 'Done';
+
+	// deleting: the row asks in place, then the focus goes back to its trash can, or to the row that took its place
+	let asking = $state<string | null>(null);
+	let pageEl = $state<HTMLElement>();
+	async function keep(id: string) {
+		asking = null;
+		await tick();
+		pageEl?.querySelector<HTMLElement>(`[data-quiz="${id}"] .del`)?.focus();
+	}
+	async function deleted(id: string) {
+		const at = groups.flatMap((g) => g.quizzes).findIndex((q) => q.id === id);
+		asking = null;
+		await tick();
+		const rows = pageEl?.querySelectorAll<HTMLElement>('a.row') ?? [];
+		rows[Math.min(at, rows.length - 1)]?.focus();
+	}
 </script>
 
-<section class="page dx-pane">
+<section class="page dx-pane" bind:this={pageEl}>
 	<header class="head">
 		<h1 class="dx-title">Quizzes</h1>
 		<span class="acts">
@@ -73,18 +92,23 @@
 				<ul class="list">
 					{#each grp.quizzes as q (q.id)}
 						{@const title = quizName(q.title, label, unitTitles(q))}
-						<li>
-							<a class="row" href={`/c/${store.id}/quiz/${q.id}`}>
-								<span class="main">
-									<span class="title">{title}</span>
-									<span class="dx-label">{meta(q, title)}</span>
-								</span>
-								<span class="state" class:pass={q.passed === true} class:quiet={q.status === 'ready'}>
-									{#if q.status === 'writing' || q.status === 'grading'}<Loader kind="spiral" size={12} label={state(q)} />{/if}
-									{state(q)}
-								</span>
-								<span class="score num">{q.score !== null && (q.status === 'done' || q.status === 'grading') ? pct(q.score) : ''}</span>
-							</a>
+						<li data-quiz={q.id}>
+							{#if asking === q.id}
+								<div class="ask"><QuizDelete {store} quiz={q} name={title} onkeep={() => void keep(q.id)} ondeleted={() => void deleted(q.id)} /></div>
+							{:else}
+								<a class="row" href={`/c/${store.id}/quiz/${q.id}`}>
+									<span class="main">
+										<span class="title">{title}</span>
+										<span class="dx-label">{meta(q, title)}</span>
+									</span>
+									<span class="state" class:pass={q.passed === true} class:quiet={q.status === 'ready'}>
+										{#if q.status === 'writing' || q.status === 'grading'}<Loader kind="spiral" size={12} label={standing(q)} />{/if}
+										{standing(q)}
+									</span>
+									<span class="score num">{q.score !== null && (q.status === 'done' || q.status === 'grading') ? pct(q.score) : ''}</span>
+								</a>
+								<button type="button" class="del dx-icon" aria-label={`Delete ${title}`} title="Delete this quiz" onclick={() => (asking = q.id)}><Trash2 aria-hidden="true" /></button>
+							{/if}
 						</li>
 					{/each}
 				</ul>
@@ -149,10 +173,47 @@
 		border-inline-start: 2px solid var(--k);
 		border-block: 1px solid color-mix(in oklab, var(--k) 35%, transparent);
 	}
+	.list li {
+		display: flex;
+		align-items: center;
+	}
 	.list li + li {
 		border-block-start: 1px solid color-mix(in oklab, var(--k) 22%, transparent);
 	}
+	.list li:hover {
+		background: color-mix(in oklab, var(--k) 10%, transparent);
+	}
+	.ask {
+		flex: 1;
+		min-inline-size: 0;
+		padding: 8px 14px;
+	}
+	.del {
+		flex: none;
+		margin-inline-end: 8px;
+		color: var(--dx-ink-3);
+		opacity: 0.6;
+	}
+	li:hover .del,
+	li:focus-within .del {
+		opacity: 1;
+	}
+	.del:hover,
+	.del:focus-visible {
+		color: var(--dx-a2);
+	}
+	.del :global(svg) {
+		inline-size: 14px;
+		block-size: 14px;
+	}
+	@media (pointer: coarse) {
+		.del {
+			opacity: 1;
+		}
+	}
 	.row {
+		flex: 1;
+		min-inline-size: 0;
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) auto 56px;
 		align-items: center;
@@ -161,7 +222,6 @@
 		color: inherit;
 	}
 	.row:hover {
-		background: color-mix(in oklab, var(--k) 10%, transparent);
 		text-decoration: none;
 	}
 	.main {

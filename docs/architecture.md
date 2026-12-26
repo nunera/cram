@@ -295,7 +295,7 @@ for, so it adapts by itself.
 | POST `/quizzes/:id/answer` | `AnswerInput` → `Answer` (`sure` 1–10 set before the reveal, required when the quiz asks how sure, except with `pass` "Not sure" / "I don't know", which store an empty response, score 0 and the marker; auto-graded now, or Pending and graded by an agent in the background (also any `typed` answer to a choice question: Typed answers); with feedback after each question the first answer stands, with feedback at the end it can change until Finish) |
 | POST `/quizzes/:id/reflect` | `AnswerReflection` → `Answer` (the optional comment on an answer's feedback) |
 | POST `/quizzes/:id/finish` | → `Quiz` (Grading until every answer is graded, then Done; a passed Checkpoint sets the unit's `mastered_at`, a passed Placement sets `tested_out`; sure misses become tutor-made cards with their choices) |
-| DELETE `/quizzes/:id` | → 204 |
+| DELETE `/quizzes/:id` | → 204 (its answers go with it, so they stop counting toward readiness; levels and mastered units stay; one being written stops) |
 | GET `/courses/:id/levels`, GET `/units/:id/level` | → `UnitLevel[]` / `UnitLevel`: each unit's level 0–5 and what its next step needs (see [levels.md](levels.md)) |
 | POST `/units/:id/level` | `LevelMove` (`up` = Move up anyway, `stay` = Stay here, `release`) → `UnitLevel` |
 | POST `/units/:id/level/fix` | → `Quiz`: Ready, made of the unit's ready twins (409 when none is ready) |

@@ -257,6 +257,17 @@ export class CourseStore {
 		if (one) one.value = q;
 	}
 
+	/** Takes a deleted quiz out of the list and the single-quiz cache; a page still open on it says it was deleted. */
+	removeQuiz(id: string): void {
+		if (this.quizzes.value) this.quizzes.value = this.quizzes.value.filter((q) => q.id !== id);
+		const one = this.quiz.get(id);
+		if (one) {
+			one.value = undefined;
+			one.error = 'It was deleted.';
+		}
+		this.progress.delete(id);
+	}
+
 	hasChat(chatId: string): boolean {
 		return this.chats.some((c) => c.id === chatId) || this.messages.has(chatId);
 	}
@@ -309,8 +320,10 @@ export class CourseStore {
 			case 'quizChanged':
 				void api.quiz(e.quizId).then(
 					(q) => this.upsertQuiz(q),
-					() => {
-						if (this.quizzes.value) void this.quizzes.load();
+					async () => {
+						// deleted, here or in another window, unless the list still has it
+						await this.quizzes.load();
+						if (this.quizzes.value && !this.quizzes.value.some((q) => q.id === e.quizId)) this.removeQuiz(e.quizId);
 					}
 				);
 				break;

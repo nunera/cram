@@ -17,6 +17,7 @@
 	import Markdown from '#lib/components/Markdown.svelte';
 	import { asCode, codeTyping, isCode } from '#lib/codetype.ts';
 	import ChoiceList from '#lib/components/study/ChoiceList.svelte';
+	import QuizDelete from '#lib/components/study/QuizDelete.svelte';
 	import SureRail, { nudge, ZONES } from '#lib/components/study/SureRail.svelte';
 	import WriterLog from '#lib/components/study/WriterLog.svelte';
 	import LikeThisMenu from '#lib/components/levels/LikeThisMenu.svelte';
@@ -26,7 +27,7 @@
 	import { byObjective, weakest } from '#lib/habits.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
-	import type { Answer, AnswerPass, LikeWay, MadeQuestion, Question } from '#lib/api/bindings.ts';
+	import type { Answer, AnswerPass, LikeWay, MadeQuestion, Question, Quiz } from '#lib/api/bindings.ts';
 	import { clozeHide, maxQuizCount, planning, quizKindLabel } from '#lib/model.ts';
 	import { studies } from '#lib/options.ts';
 	import { minutes, pct } from '#lib/format.ts';
@@ -155,6 +156,15 @@
 		} finally {
 			stopping = false;
 		}
+	}
+
+	/** Delete asks first: the quiz it asks about, so a later quiz on this page starts unasked. */
+	let confirmDelete = $state<string | null>(null);
+	/** Deleted here, and on the way back to the quizzes. */
+	let leaving = $state(false);
+	function deleted() {
+		leaving = true;
+		void goto(`/c/${courseId}/quizzes`);
 	}
 
 	function clear() {
@@ -537,6 +547,13 @@
 		{/if}
 	</header>
 
+	{#snippet remove(q: Quiz)}
+		{#if confirmDelete === q.id}
+			<div class="remove"><QuizDelete {store} quiz={q} onkeep={() => (confirmDelete = null)} ondeleted={deleted} /></div>
+		{:else}
+			<button type="button" class="dx-link stop" onclick={() => (confirmDelete = q.id)}>Delete this quiz</button>
+		{/if}
+	{/snippet}
 	<main class="stage">
 		{#snippet writerActions(from: number)}
 			<div class="row end acts">
@@ -559,8 +576,8 @@
 				</div>
 			{/if}
 		{/snippet}
-		{#if res.error && !quiz}
-			<div class="dx-error" role="alert"><span>Couldn’t open the quiz: {res.error}</span><button type="button" class="dx-link" onclick={() => res.load()}>Try again</button></div>
+		{#if res.error && !quiz && !leaving}
+			<div class="dx-error" role="alert"><span>Couldn’t open the quiz: {res.error}</span><button type="button" class="dx-link" onclick={() => res.load()}>Try again</button><a class="dx-link" href={`/c/${courseId}/quizzes`}>Back to quizzes</a></div>
 		{:else if !quiz || !cfg}
 			<Loader kind="breathe" size={22} label="Opening the quiz" />
 		{:else if quiz.status === 'writing' && planning(quiz)}
@@ -591,7 +608,7 @@
 						<WriterLog lines={progress.value} from={quiz.createdAt} label="What the writer did last" />
 					</div>
 				{/if}
-				<div class="row"><Button variant="secondary" busy={retaking} onclick={retake}>Try again</Button><a href={`/c/${courseId}/quizzes`}>Back to quizzes</a></div>
+				<div class="row"><Button variant="secondary" busy={retaking} onclick={retake}>Try again</Button><a href={`/c/${courseId}/quizzes`}>Back to quizzes</a>{@render remove(quiz)}</div>
 			</section>
 		{:else if quiz.status === 'ready'}
 			<section class="intro dx-pane pane">
@@ -605,7 +622,7 @@
 				</ul>
 				{#if quiz.config.kind === 'checkpoint'}<p class="dx-hint">Passing masters {cfg.unitIds.map(title).join(', ')} and unlocks what builds on it.</p>{/if}
 				{#if error}<div class="dx-error" role="alert"><span>{error}</span></div>{/if}
-				<div class="row"><Button variant="primary" size="lg" busy={busy} onclick={start}>Start</Button></div>
+				<div class="row"><Button variant="primary" size="lg" busy={busy} onclick={start}>Start</Button>{@render remove(quiz)}</div>
 			</section>
 		{:else if quiz.status === 'inProgress' && q}
 			{#key q.id}
@@ -727,6 +744,7 @@
 						<Button variant="quiet" busy={retaking} disabled={live.agent.value?.available === false} onclick={retake}>Retake</Button>
 						<a class="back" href={`/c/${courseId}`}>Back to the map</a>
 						{#if toCard.length && !pending && studies(g.course).flashcards}<button type="button" class="dx-link back" disabled={carding || madeCards} onclick={makeCards}>{madeCards ? 'Cards made' : carded.length ? 'Make cards from my other misses' : 'Make cards from my misses'}</button>{/if}
+						{@render remove(quiz)}
 					</div>
 					{#if carded.length}<p class="dx-hint">{carded.length === 1 ? 'The one you were sure about is a card now' : `The ${carded.length} you were sure about are cards now`}; {carded.length === 1 ? 'it comes' : 'they come'} back in your next review.</p>{/if}
 					{#if tallied.flagged}<p class="dx-hint flagcount"><Flag size={13} aria-hidden="true" /> {tallied.flagged} flagged, not counted</p>{/if}
@@ -880,6 +898,9 @@
 	}
 	.dx-link.stop:hover {
 		color: oklch(0.76 0.17 25);
+	}
+	.remove {
+		flex: 1 0 100%;
 	}
 	.stop-ask {
 		display: inline-flex;

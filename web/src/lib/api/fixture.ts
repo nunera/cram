@@ -4444,7 +4444,11 @@ export function createFixture(): Api {
 		},
 		async deleteQuiz(qid) {
 			await tick();
-			db.quizzes = db.quizzes.filter((q) => q.id !== qid);
+			const q = db.quizzes.find((x) => x.id === qid);
+			if (!q) throw new Error('Quiz not found');
+			db.quizzes = db.quizzes.filter((x) => x !== q);
+			emit({ type: 'quizChanged', courseId: q.courseId, quizId: qid });
+			emit({ type: 'graphChanged', courseId: q.courseId });
 		},
 		// levels: the demo keeps each unit's step and Stay here; it has no agent to make twins, so nothing to fix
 		async levels(cid) {
