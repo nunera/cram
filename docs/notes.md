@@ -9,7 +9,7 @@ pages), `crates/cram-server/prompts/notes_writer.md`, `web/src/lib/components/un
 web) and the unit page's `UnitNotes`, `UnitParts`, `UnitGoals` (with `goals.ts`), `NotesBody`, `NotesExample`. Studying them:
 `crates/cram-server/src/notes_study.rs`, `crates/cram-core/src/plan/shaky.rs`, `web/src/lib/components/unit/study.ts`
 (highlights, the print sheet, the path's state), `StudyNotes`, `NotesPrint`, `PathPage`. Storage: migration 031
-(`unit_notes`, `source_pages`) and 034 (`notes_marks`, `notes_highlights`).
+(`unit_notes`, `source_pages`), 034 (`notes_marks`, `notes_highlights`) and 044 (`notes_highlights.crossed_out`).
 
 ## Page map
 
@@ -160,12 +160,13 @@ plan nothing. Clicking a lit mark takes it off. A unit with a part marked Shaky 
 else first thing today. The step opens the unit page at `#shaky`: the first shaky part in reading order. Got it on the
 last shaky part clears it; that day the step stays on today, done.
 
-**Your highlights.** Select words in the Detailed or Interactive notes and press Highlight; click a highlight (or
-select over one) and press Remove highlight. A highlight is stored as its words and up to 32 characters either side,
-as read on the page (math as it shows), never as offsets. It is found again by its words, white space aside; of
-several copies, the one whose surroundings match best. So a Rewrite keeps every highlight whose words are still there,
-wherever they moved; one whose words are gone is listed under the Detailed notes, "Highlights no longer in the notes",
-with Remove. Highlights are drawn with the CSS Custom Highlight API, so the notes' own markup never changes.
+**Your highlights, and crossing out.** Select words in the Detailed or Interactive notes and press Highlight, or Cross
+out for what you don't need; click them (or select over them) and press Remove highlight or Take the line off. Either
+is stored as its words and up to 32 characters either side, as read on the page (math as it shows), never as offsets.
+It is found again by its words, white space aside; of several copies, the one whose surroundings match best. So a
+Rewrite keeps every one whose words are still there, wherever they moved; a highlight whose words are gone is listed
+under the Detailed notes, "Highlights no longer in the notes", with Remove (crossed-out words that are gone just go).
+Both are drawn with the CSS Custom Highlight API, so the notes' own markup never changes.
 
 **Print with blanks.** Print (or the browser's own print on the unit page) puts the Detailed notes on paper, whatever
 form is on screen: prose and figures as they are; a worked example keeps its first step and each step's why, its other

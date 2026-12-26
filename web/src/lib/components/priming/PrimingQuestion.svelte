@@ -7,6 +7,7 @@
 	import { dissolve } from '#lib/dx/dither.ts';
 	import Markdown from '#lib/components/Markdown.svelte';
 	import ChoiceList from '#lib/components/study/ChoiceList.svelte';
+	import { crossKey, crossOut, pickOne, type ChoiceMarks } from '#lib/components/study/crossout.ts';
 	import LikeThisMenu from '#lib/components/levels/LikeThisMenu.svelte';
 	import SureRail, { nudge } from '#lib/components/study/SureRail.svelte';
 	import type { PrimingAnswer, PrimingFeedback, PrimingQuestion } from '#lib/api/bindings.ts';
@@ -18,15 +19,16 @@
 
 	/**
 	 * One Find what you know question, on two slides. The question slide: click a choice or press 1–9 to pick it (it
-	 * can change; a number question takes a field), set how sure on the rail (← → or a click), then Check (Enter).
-	 * "Not sure" (N) and "I haven't learned this yet" (0) answer at once, with no how-sure. The feedback slide: right or
-	 * not quite, the right choice next to the pick and why, and an optional note on what they knew and didn't (the tutor
-	 * reads it; Enter is a new line there, Ctrl Enter goes on), then Next (Enter). "I'm struggling with this" works on
-	 * both slides and can be taken back: the question is fine, its unit moves up the plan and the tutor starts there.
-	 * The ⋯ beside it flags a bad question ("Flag: wrong or unclear", `onflag`): it goes, never counts and is never
-	 * asked again. `compact` lays it out for a side dock. Keyed by question id, so every question starts fresh. With Typed answers
-	 * on, a choice question is typed and matched to its choices; with no agent mid-session, an answer that can't be
-	 * matched for sure asks which of the choices it fits was meant (all of them when it fits none).
+	 * can change; Shift 1–9 or the button at its end crosses it out; a number question takes a field), set how sure on
+	 * the rail (← → or a click), then Check (Enter). "Not sure" (N) and "I haven't learned this yet" (0) answer at once,
+	 * with no how-sure. The feedback slide: right or not quite, the right choice next to the pick and why, and an
+	 * optional note on what they knew and didn't (the tutor reads it; Enter is a new line there, Ctrl Enter goes on),
+	 * then Next (Enter). "I'm struggling with this" works on both slides and can be taken back: the question is fine,
+	 * its unit moves up the plan and the tutor starts there. The ⋯ beside it flags a bad question ("Flag: wrong or
+	 * unclear", `onflag`): it goes, never counts and is never asked again. `compact` lays it out for a side dock. Keyed
+	 * by question id, so every question starts fresh. With Typed answers on, a choice question is typed and matched to
+	 * its choices; with no agent mid-session, an answer that can't be matched for sure asks which of the choices it fits
+	 * was meant (all of them when it fits none).
 	 */
 	let {
 		question: q,
@@ -48,7 +50,7 @@
 		onflag: () => void;
 	} = $props();
 
-	let picked = $state<number | null>(null);
+	let marks = $state<ChoiceMarks>({ picks: [], out: [] });
 	let response = $state('');
 	let sure = $state<number | null>(null);
 	let note = $state('');
@@ -61,13 +63,11 @@
 	const typing = $derived(choice && comfort.typedAnswers);
 	/** Typed answers: the choices a typed answer might mean, to pick from, after it couldn't be matched for sure */
 	let which = $state<number[] | null>(null);
-	let meant = $state<number | null>(null);
-	const answer = $derived(
-		typing ? (which ? (meant === null ? '' : String(which[meant])) : response.trim()) : choice ? (picked === null ? '' : String(picked)) : response.trim()
-	);
+	let meant = $state<ChoiceMarks>({ picks: [], out: [] });
+	const answer = $derived(typing && which ? String(which[meant.picks[0]] ?? '') : choice && !typing ? String(marks.picks[0] ?? '') : response.trim());
 	const ready = $derived(answer !== '' && sure !== null);
 	const hint = $derived(
-		answer === '' ? (typing ? (which ? 'Pick the one you meant' : 'Type the answer') : choice ? `Pick one with a click or 1–${Math.min(9, q.choices.length)}` : 'Type the number') : sure === null ? 'Now set how sure you are (← →)' : 'Enter checks'
+		answer === '' ? (typing ? (which ? 'Pick the one you meant' : 'Type the answer') : choice ? `Pick one with a click or 1–${Math.min(9, q.choices.length)}, Shift crosses out` : 'Type the number') : sure === null ? 'Now set how sure you are (← →)' : 'Enter checks'
 	);
 	/** A response or key as the learner saw it: the choice for mcq/true-false, else the number. */
 	const shown = (raw: string) => (choice ? (q.choices[Number(raw)] ?? raw) : raw);
@@ -90,7 +90,7 @@
 			const m = matchTyped(answer, q.choices);
 			if (m.kind === 'unsure') {
 				which = m.candidates.length ? m.candidates : q.choices.map((_, i) => i);
-				meant = null;
+				meant = { picks: [], out: [] };
 				return;
 			}
 			given = String(m.index);
@@ -121,8 +121,7 @@
 		if (ui.palette || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || e.repeat) return;
 		const t = e.target as HTMLElement;
 		if (t.closest('[role="dialog"]')) return;
-		const typing = t.tagName === 'TEXTAREA' || t.isContentEditable || (t.tagName === 'INPUT' && t !== field);
-		if (typing) return;
+		if (t.tagName === 'TEXTAREA' || t.isContentEditable || (t.tagName === 'INPUT' && t !== field)) return;
 		if (e.key === 'Enter') {
 			// buttons outside the choices keep their own Enter
 			if (t.tagName === 'BUTTON' && !t.closest('.choices')) return;
@@ -132,7 +131,11 @@
 			return;
 		}
 		if (feedback || t === field || t.getAttribute('role') === 'slider') return;
-		if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+		const out = choice && !typing ? crossKey(e, q.choices.length) : null;
+		if (out !== null) {
+			e.preventDefault();
+			marks = crossOut(marks, out);
+		} else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
 			e.preventDefault();
 			sure = nudge(sure, e.key === 'ArrowRight' ? 1 : -1);
 		} else if (e.key === 'n' || e.key === 'N') {
@@ -143,7 +146,7 @@
 			pass('dontKnow');
 		} else if (choice && !typing && /^[1-9]$/.test(e.key) && Number(e.key) <= q.choices.length) {
 			e.preventDefault();
-			picked = Number(e.key) - 1;
+			marks = pickOne(marks, Number(e.key) - 1);
 		}
 	}
 </script>
@@ -173,12 +176,12 @@
 	{#if !feedback}
 		{#if typing && which}
 			<p class="dx-hint">{which.length < q.choices.length ? 'That fits more than one choice.' : 'That isn’t one of the choices as written.'} Which did you mean?</p>
-			<ChoiceList choices={which.map((i) => q.choices[i])} bind:picked={meant} disabled={!!busy} label="Which did you mean?" />
+			<ChoiceList choices={which.map((i) => q.choices[i])} bind:marks={meant} disabled={!!busy} label="Which did you mean?" />
 			<button type="button" class="dx-link retype" onclick={() => (which = null)}>Type it again</button>
 		{:else if typing}
 			<TypedChoice choices={q.choices} bind:value={response} disabled={!!busy} autofocus={matchMedia('(pointer: fine)').matches} onenter={check} />
 		{:else if choice}
-			<ChoiceList choices={q.choices} bind:picked disabled={!!busy} label="Pick one" />
+			<ChoiceList choices={q.choices} bind:marks disabled={!!busy} label="Pick one" />
 		{:else}
 			<input bind:this={field} class="dx-input big num" bind:value={response} inputmode="decimal" placeholder="A number" aria-label="Your answer" autocomplete="off" disabled={!!busy} />
 		{/if}
@@ -209,7 +212,7 @@
 				{#if feedback.sure}<span class="said dx-label">· you said {feedback.sure} / 10</span>{/if}
 			</p>
 			{#if choice}
-				<ChoiceList choices={q.choices} picked={feedback.response === '' ? null : Number(feedback.response)} right={Number(feedback.answer)} revealed />
+				<ChoiceList choices={q.choices} marks={{ picks: feedback.response === '' ? [] : [Number(feedback.response)], out: marks.out }} right={Number(feedback.answer)} revealed />
 			{:else}
 				<p class="nums">
 					<span class="dx-label">You</span><span class="num">{feedback.response || '—'}</span>

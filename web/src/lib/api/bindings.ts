@@ -1342,6 +1342,8 @@ export type NewHighlight = {
 	quote: string,
 	before: string,
 	after: string,
+	/**  Cross the words out rather than highlight them. */
+	crossedOut?: boolean,
 };
 
 /**  A web page or video added as a source (`POST /courses/{id}/links`). */
@@ -1386,14 +1388,17 @@ export type NotesCheck = {
 };
 
 /**
- *  A highlight: the words highlighted and a little text either side (as read on the page, math as it shows), found
- *  again by its words wherever they are in the notes; whose words are gone it is listed apart, never dropped.
+ *  A highlight, or words crossed out: the words and a little text either side (as read on the page, math as it shows),
+ *  found again by the words wherever they are in the notes. A highlight whose words are gone is listed apart, never
+ *  dropped.
  */
 export type NotesHighlight = {
 	id: string,
 	quote: string,
 	before: string,
 	after: string,
+	/**  Crossed out rather than highlighted. */
+	crossedOut: boolean,
 	createdAt: number,
 };
 
@@ -1420,7 +1425,7 @@ export type NotesStudy = {
 	unitId: string,
 	/**  The marks on parts the Detailed notes have now, in no order. */
 	marks: NotesMark[],
-	/**  Oldest first. */
+	/**  Words crossed out among them, oldest first. */
 	highlights: NotesHighlight[],
 };
 

@@ -1,7 +1,8 @@
 //! Studying a unit's notes (docs/notes.md § "Studying the notes"): Got it / Shaky on each part, the plan step shaky
-//! parts make (`cram_core::plan::bring_back`), your highlights, and the quizzes the four-step path stands on. Marks
-//! name a part by its title as written, so only marks on parts the Detailed notes have now are listed or planned.
-//! Highlights are kept as the words and a little text either side; the page finds them again (`study.ts`).
+//! parts make (`cram_core::plan::bring_back`), your highlights and crossed-out words, and the quizzes the four-step
+//! path stands on. Marks name a part by its title as written, so only marks on parts the Detailed notes have now are
+//! listed or planned. Highlights are kept as the words and a little text either side; the page finds them again
+//! (`study.ts`).
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -51,7 +52,7 @@ fn read(c: &Connection, unit_id: &str) -> ApiResult<NotesStudy> {
         .map(|(part, mark, _, at)| NotesMark { part, mark: mark_of(&mark), at })
         .collect();
     let mut stmt = c.prepare_cached(
-        "SELECT id, quote, before, after, created_at FROM notes_highlights WHERE unit_id = ?1 \
+        "SELECT id, quote, before, after, crossed_out, created_at FROM notes_highlights WHERE unit_id = ?1 \
          ORDER BY created_at, rowid",
     )?;
     let highlights = stmt
@@ -61,7 +62,8 @@ fn read(c: &Connection, unit_id: &str) -> ApiResult<NotesStudy> {
                 quote: r.get(1)?,
                 before: r.get(2)?,
                 after: r.get(3)?,
-                created_at: r.get(4)?,
+                crossed_out: r.get(4)?,
+                created_at: r.get(5)?,
             })
         })?
         .collect::<Result<_, _>>()?;
@@ -98,10 +100,10 @@ fn clip(s: &str, max: usize) -> String {
 fn insert_highlight(c: &Connection, unit_id: &str, h: NewHighlight) -> ApiResult<NotesHighlight> {
     db::unit(c, unit_id)?;
     if h.quote.trim().is_empty() {
-        return Err(ApiErr::bad("Nothing is highlighted."));
+        return Err(ApiErr::bad("No words are selected."));
     }
     if h.quote.chars().count() > MAX_QUOTE {
-        return Err(ApiErr::bad("That is too much to highlight at once."));
+        return Err(ApiErr::bad("That is too much to mark at once."));
     }
     let before: String = {
         let n = h.before.chars().count();
@@ -112,11 +114,13 @@ fn insert_highlight(c: &Connection, unit_id: &str, h: NewHighlight) -> ApiResult
         quote: h.quote,
         before,
         after: clip(&h.after, MAX_CONTEXT),
+        crossed_out: h.crossed_out,
         created_at: now_ms(),
     };
     c.execute(
-        "INSERT INTO notes_highlights (id, unit_id, quote, before, after, created_at) VALUES (?1,?2,?3,?4,?5,?6)",
-        params![out.id, unit_id, out.quote, out.before, out.after, out.created_at],
+        "INSERT INTO notes_highlights (id, unit_id, quote, before, after, crossed_out, created_at) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![out.id, unit_id, out.quote, out.before, out.after, out.crossed_out, out.created_at],
     )?;
     Ok(out)
 }

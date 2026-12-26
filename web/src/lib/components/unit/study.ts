@@ -8,7 +8,7 @@ import { partAnchor, type Notes, type Step } from './notes.ts';
 /** How much text either side of a highlight is kept to tell its words apart from the same words elsewhere. */
 export const CONTEXT = 32;
 
-/** A highlight of `text` from `start` to `end`: its words and a little text either side. */
+/** What to keep of `text` from `start` to `end` to highlight it or cross it out: the words and a little text either side. */
 export function anchorOf(text: string, start: number, end: number): NewHighlight {
 	return { quote: text.slice(start, end), before: text.slice(Math.max(0, start - CONTEXT), start), after: text.slice(end, end + CONTEXT) };
 }
@@ -65,14 +65,20 @@ export function findHighlight(text: string, h: NewHighlight): { start: number; e
 	return best < 0 ? null : { start: at[best], end: at[best + quote.length - 1] + 1 };
 }
 
-/** The highlights found in `text`, and those whose words are gone (in the order given). */
-export function placeHighlights(text: string, hs: NotesHighlight[]): { placed: { id: string; start: number; end: number }[]; orphans: NotesHighlight[] } {
-	const placed: { id: string; start: number; end: number }[] = [];
+/** Where a highlight, or words crossed out, are on the page. */
+export type Placed = { id: string; crossedOut: boolean; start: number; end: number };
+
+/**
+ * The highlights and crossed-out words found in `text`, and the highlights whose words are gone (in the order given).
+ * Crossed-out words that are gone are left out: a line through nothing says nothing.
+ */
+export function placeHighlights(text: string, hs: NotesHighlight[]): { placed: Placed[]; orphans: NotesHighlight[] } {
+	const placed: Placed[] = [];
 	const orphans: NotesHighlight[] = [];
 	for (const h of hs) {
 		const r = findHighlight(text, h);
-		if (r) placed.push({ id: h.id, ...r });
-		else orphans.push(h);
+		if (r) placed.push({ id: h.id, crossedOut: h.crossedOut, ...r });
+		else if (!h.crossedOut) orphans.push(h);
 	}
 	return { placed, orphans };
 }

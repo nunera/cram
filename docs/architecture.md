@@ -271,9 +271,9 @@ for, so it adapts by itself.
 | POST `/units/:id/notes` | Generate notes / Rewrite → `UnitNotes` (Writing; `NotesChanged` when done, `NotesProgress` lines meanwhile). 409 while that unit's notes are being written, 503 without omp |
 | POST `/units/:id/notes/explain` | `ExplainInput` (an explain-it-back block's prompt and key points, the answer) → `ExplainResult` (each key point covered or not, one line of feedback), from a grader at low effort. 400 for an empty answer, 503 without omp |
 | GET `/sources/:id/pages/:n` | → `SourcePage`: PDF page `n`'s text from the page map's cache, its printed label and the book's page count (page peek). 400 for a source that isn't a PDF, 404 past the last page |
-| GET `/units/:id/notes/study` | → `NotesStudy`: the Got it / Shaky marks on parts the Detailed notes have now, and the highlights (see [notes.md](notes.md) § "Studying the notes") |
+| GET `/units/:id/notes/study` | → `NotesStudy`: the Got it / Shaky marks on parts the Detailed notes have now, the highlights and the words crossed out (see [notes.md](notes.md) § "Studying the notes") |
 | POST `/units/:id/notes/marks` | `MarkPart` `{part, mark: got \| shaky \| null}` → `NotesStudy` (400 for a part the notes don't have; `PlanChanged`) |
-| POST `/units/:id/notes/highlights`, DELETE `/units/:id/notes/highlights/:hid` | `NewHighlight` `{quote, before, after}` → `NotesHighlight` / → `NotesStudy` (404 for no such highlight) |
+| POST `/units/:id/notes/highlights`, DELETE `/units/:id/notes/highlights/:hid` | `NewHighlight` `{quote, before, after, crossedOut?}` → `NotesHighlight` / → `NotesStudy` (404 for no such highlight) |
 | GET `/units/:id/path` | → `UnitPath`: the latest checkpoint or practice quiz on just the unit (not a Fix) and the latest Fix since, for the four-step path |
 | GET/POST/PATCH/DELETE `/courses/:id/voice` | The course's textbook voice card (`CourseVoice`): turn it on from a PDF book or rewrite it (`VoiceStart`; Writing, then `VoiceChanged`), edit it or its Tutor / Notes / Quizzes switches (`VoicePatch`), turn it off. See [voice.md](voice.md) |
 | POST `/prereqs` | `Prereq` → 204; 409 `ApiError` "That would make a loop" on cycle |

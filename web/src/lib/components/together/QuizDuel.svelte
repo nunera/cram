@@ -8,6 +8,7 @@
 	import Face from '#lib/components/account/Face.svelte';
 	import Markdown from '#lib/components/Markdown.svelte';
 	import ChoiceList from '#lib/components/study/ChoiceList.svelte';
+	import { crossKey, crossOut, type ChoiceMarks } from '#lib/components/study/crossout.ts';
 	import { api } from '#lib/api/client.ts';
 	import { live, message } from '#lib/api/events.svelte.ts';
 	import type { Question } from '#lib/api/bindings.ts';
@@ -79,11 +80,21 @@
 			ui.say(`That answer didn’t reach the room: ${message(e)}`);
 		}
 	}
+	/** What is crossed out on the question on screen: every question starts clean. */
+	let marks = $derived.by<ChoiceMarks>(() => {
+		void asked;
+		return { picks: [], out: [] };
+	});
 	function key(e: KeyboardEvent) {
 		if (!showing || at < 0 || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
 		if (/^(TEXTAREA|INPUT)$/.test((e.target as HTMLElement).tagName)) return;
+		const count = showing.questions[at].choices.length;
+		const out = crossKey(e, count);
 		const n = Number(e.key);
-		if (n >= 1 && n <= showing.questions[at].choices.length) {
+		if (out !== null) {
+			e.preventDefault();
+			marks = crossOut(marks, out);
+		} else if (n >= 1 && n <= count) {
 			e.preventDefault();
 			void pick(n - 1);
 		}
@@ -167,8 +178,8 @@
 				{#key `${showing.round}-${at}`}
 					<div class="question">
 						<div class="prompt"><Markdown text={q.prompt} /></div>
-						<ChoiceList choices={q.choices} disabled={sent === asked} label="Your answer" onpick={pick} />
-						<p class="dx-hint">Pick with the number keys. No going back.</p>
+						<ChoiceList choices={q.choices} bind:marks disabled={sent === asked} label="Your answer" onpick={pick} />
+						<p class="dx-hint">Pick with the number keys, Shift crosses out. No going back.</p>
 					</div>
 				{/key}
 			{/if}
