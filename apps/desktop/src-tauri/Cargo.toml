@@ -25,9 +25,15 @@ tauri-plugin-single-instance = { version = "=2.5.5", features = ["deep-link"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
-# The webview's own settings (the mic for New course's voice); the version Tauri's wry uses.
+# The webview's own settings (the mic for New course's voice); the version Tauri's wry uses. GTK for the title bar
+# (titlebar.rs); the version Tauri's tao uses.
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = { version = "=2.0.2", features = ["v2_4"] }
+gtk = "=0.18.2"
+
+# The caption colours (caption.rs); the version Tauri uses.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_Graphics_Dwm"] }
 
 [lints]
 workspace = true

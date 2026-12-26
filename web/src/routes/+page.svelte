@@ -15,8 +15,8 @@
 	import Logo from '#lib/dx/Logo.svelte';
 	import AgentBanner from '#lib/components/AgentBanner.svelte';
 	import ConnectFirst from '#lib/components/ai/ConnectFirst.svelte';
-	import CoursePane from '#lib/components/CoursePane.svelte';
-	import CourseTint from '#lib/components/CourseTint.svelte';
+	import Courses from '#lib/components/home/Courses.svelte';
+	import { byExam } from '#lib/components/home/folders.ts';
 	import NewCourse from '#lib/components/NewCourse.svelte';
 	import Ask from '#lib/components/home/Ask.svelte';
 	import Bell from '#lib/components/bell/Bell.svelte';
@@ -60,13 +60,7 @@
 	}
 
 	// courses by exam (soonest first), then quick crams, newest first
-	const courses = $derived(
-		[...(live.courses.value ?? [])].sort(
-			(a, b) =>
-				Number(!!a.quick) - Number(!!b.quick) ||
-				(a.quick ? b.createdAt - a.createdAt : (a.examAt ?? Infinity) - (b.examAt ?? Infinity) || a.title.localeCompare(b.title))
-		)
-	);
+	const courses = $derived([...(live.courses.value ?? [])].sort(byExam));
 
 	// a .cram dropped anywhere on Home opens the import preview; drops a zone already took (sources) are left alone
 	let dragging = $state(false);
@@ -182,11 +176,7 @@
 		<Ask {courses} />
 		<section class="courses" aria-labelledby="courses-title">
 			<h2 id="courses-title" class="dx-label">Your courses</h2>
-			<div class="widgets">
-				{#each courses as c (c.id)}
-					<CourseTint course={c}><CoursePane course={c} /></CourseTint>
-				{/each}
-			</div>
+			<Courses {courses} />
 		</section>
 	{/if}
 </main>
@@ -290,14 +280,6 @@
 		background: var(--dx-accent);
 		box-shadow: 0 0 0 2px var(--dx-ground);
 	}
-	/* equal cells: every row as tall as the tallest pane, so all panes share one size */
-	.widgets {
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-		grid-auto-rows: 1fr;
-		gap: var(--dx-gap);
-		align-items: stretch;
-	}
 	.first {
 		display: grid;
 		grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
@@ -385,9 +367,6 @@
 		.home {
 			padding: 10px 16px 48px;
 			gap: 22px;
-		}
-		.widgets {
-			grid-template-columns: minmax(0, 1fr);
 		}
 		.form {
 			padding: 16px;

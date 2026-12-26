@@ -1,10 +1,16 @@
 //! CRAM desktop: runs the CRAM server in-process and shows one window on it. The UI talks HTTP to the server like
-//! it does in a browser, so the webview gets no Tauri IPC permissions at all.
+//! it does in a browser, so the webview gets no Tauri IPC permissions at all. The title bar (minimize, maximize,
+//! close) is native chrome in CRAM's colours, not drawn by the page: a GTK header bar on Linux (`titlebar.rs`),
+//! a transparent title bar on macOS, DWM caption colours on Windows (`caption.rs`).
 
 // A window only: without this, Windows opens a console beside it.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(windows)]
+mod caption;
 mod link;
+#[cfg(target_os = "linux")]
+mod titlebar;
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -50,7 +56,7 @@ fn main() {
             let ours = origin.clone();
             app.manage(backend);
 
-            let window = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::External(start))
+            let builder = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::External(start))
                 .title("CRAM")
                 .inner_size(1280.0, 840.0)
                 .min_inner_size(720.0, 520.0)
@@ -68,11 +74,35 @@ fn main() {
                     }
                     _ => PermissionResponse::Default,
                 })
-                .build()?;
+                // The title bar shows the page's title ("MATH 251 · CRAM"), and so do the taskbar and window switcher.
+                .on_document_title_changed(|window, title| {
+                    let title = if title.is_empty() { "CRAM".to_owned() } else { title };
+                    if let Err(e) = window.set_title(&title) {
+                        tracing::warn!("setting the window title: {e}");
+                    }
+                })
+                // Shown below, once its title bar is in place.
+                .visible(false);
+            // Traffic lights on the ground colour, beside the title.
+            #[cfg(target_os = "macos")]
+            let builder = builder.title_bar_style(tauri::TitleBarStyle::Transparent);
+            // The dark native frame.
+            #[cfg(windows)]
+            let builder = builder.theme(Some(tauri::Theme::Dark));
+            let window = builder.build()?;
             #[cfg(target_os = "linux")]
-            allow_media_stream(&window)?;
-            #[cfg(not(target_os = "linux"))]
-            drop(window);
+            {
+                if let Err(e) = titlebar::install(&window) {
+                    tracing::warn!("title bar: {e}");
+                }
+                allow_media_stream(&window)?;
+            }
+            // Windows 11 only; older versions keep the dark frame.
+            #[cfg(windows)]
+            if let Err(e) = caption::install(&window) {
+                tracing::warn!("caption colours: {e}");
+            }
+            window.show()?;
 
             // Installed packages (deb, Nix) ship the scheme handler in their .desktop file; an AppImage registers
             // its own path at runtime.

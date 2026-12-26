@@ -639,6 +639,8 @@ export type Event =
 { type: "graphChanged"; courseId: string } | { type: "cardsChanged"; courseId: string; unitId: string | null } | { type: "quizChanged"; courseId: string; quizId: string } | 
 /**  The agent writing a quiz did something: one more line for its progress log. */
 { type: "quizProgress"; courseId: string; quizId: string; line: ProgressLine } | { type: "planChanged"; courseId: string } | { type: "courseChanged"; courseId: string } | 
+/**  Folders were made, renamed, filled, emptied or removed: refetch `/api/folders`. */
+{ type: "foldersChanged" } | 
 /**  Publishing the course got further: `sent` of `total` bytes are up (0 of the total once it is packed). */
 { type: "shareProgress"; courseId: string; sent: number; total: number } | 
 /**  A priming session changed (questions ready, answer recorded, finished). */
@@ -815,6 +817,25 @@ export type FigureSlider = {
 	value?: number | null,
 	/**  Markdown + KaTeX; default the name. */
 	label?: string | null,
+};
+
+/**  A folder of courses (`GET /folders`). */
+export type Folder = {
+	id: string,
+	name: string,
+	/**  The courses in it, in the order they were put there. */
+	courseIds: string[],
+	createdAt: number,
+};
+
+/**  Put a course in a folder (`POST /folders/:id/courses`); it leaves the folder it was in. */
+export type FolderAdd = {
+	courseId: string,
+};
+
+/**  Rename a folder (`PATCH /folders/:id`). */
+export type FolderPatch = {
+	name: string,
 };
 
 export type ForecastPoint = {
@@ -1347,6 +1368,16 @@ export type NewCourse = {
 	examLabel: string,
 	settings: CourseSettings | null,
 	visibility?: Visibility | null,
+};
+
+/**
+ *  Make a folder of these courses (`POST /folders`): dropping one course on another. A course that was in another
+ *  folder leaves it.
+ */
+export type NewFolder = {
+	/**  Left empty, the folder is called "Folder". */
+	name?: string,
+	courseIds: string[],
 };
 
 /**  `POST /api/units/{id}/notes/highlights`. */
