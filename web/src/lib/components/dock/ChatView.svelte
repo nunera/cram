@@ -187,7 +187,7 @@
 <svelte:document onselectionchange={() => sel && !getSelection()?.toString() && (sel = null)} />
 
 {#snippet question(w: Widget)}
-	<WidgetCard widget={w} rung={session.rungs.get(w.id)} tellChat={w.id === askWidget ? chat.id : undefined} />
+	{#key w.id}<WidgetCard widget={w} rung={session.rungs.get(w.id)} tellChat={w.id === askWidget ? chat.id : undefined} />{/key}
 {/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->

@@ -13,6 +13,7 @@
 	import ChatView from './ChatView.svelte';
 	import NewChatView from './NewChatView.svelte';
 	import { DOCK_VIEWS, type DockViewDef } from './views.ts';
+	import { drafts } from './compose.svelte.ts';
 	import { draftFor, type NewChatDraft } from './new-chat.ts';
 	import type { CourseStore } from '#lib/api/events.svelte.ts';
 	import type { Chat, ChatRole } from '#lib/api/bindings.ts';
@@ -76,6 +77,11 @@
 
 	function newChat(role?: ChatRole) {
 		ui.dock.open({ courseId: store.id, draft: draftFor(ui.selected, role), focus: true });
+	}
+	/** A new chat goes with its tab, words and all. */
+	function closeTab(t: Tab) {
+		if (t.draft) drafts.delete(store.id);
+		ui.dock.closeTab(store.id, t.id);
 	}
 	/** The empty dock's Tutor: a tutor on no unit at once, which asks what you want to learn. */
 	let teaching = $state(false);
@@ -211,7 +217,7 @@
 							<span class="name">{title}</span>
 							{#if t.chat?.status === 'working'}<Orbit size={14} label="Working" />{:else if t.chat?.status === 'asking'}<span class="turn" title="Your turn" aria-label="Your turn"></span>{/if}
 						</button>
-						<button type="button" class="x" aria-label={`Close ${title}`} title="Close tab" onclick={() => ui.dock.closeTab(store.id, t.id)}><X /></button>
+						<button type="button" class="x" aria-label={`Close ${title}`} title="Close tab" onclick={() => closeTab(t)}><X /></button>
 					</div>
 				{/each}
 			</div>

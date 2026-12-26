@@ -1,4 +1,10 @@
+<script lang="ts" module>
+	/** What is done on the question so far: it is drawn afresh when the dock opens again or shows another tab. */
+	let started: { id: string; marks: ChoiceMarks; response: string; sure: number | null; note: string } | null = null;
+</script>
+
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import Check from '@lucide/svelte/icons/check';
 	import Minus from '@lucide/svelte/icons/minus';
 	import X from '@lucide/svelte/icons/x';
@@ -50,10 +56,12 @@
 		onflag: () => void;
 	} = $props();
 
-	let marks = $state<ChoiceMarks>({ picks: [], out: [] });
-	let response = $state('');
-	let sure = $state<number | null>(null);
-	let note = $state('');
+	const was = untrack(() => (started?.id === q.id ? started : null));
+	let marks = $state<ChoiceMarks>(was?.marks ?? { picks: [], out: [] });
+	let response = $state(was?.response ?? '');
+	let sure = $state<number | null>(was?.sure ?? null);
+	let note = $state(was?.note ?? '');
+	$effect(() => void (started = { id: q.id, marks, response, sure, note }));
 	let noting = $state(false);
 	let field = $state<HTMLInputElement>();
 	let root = $state<HTMLElement>();
