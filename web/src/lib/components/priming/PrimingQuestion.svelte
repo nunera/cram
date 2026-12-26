@@ -117,14 +117,20 @@
 		}
 	}
 
+	/**
+	 * The button clicked last, or the one this question came up from (Continue, Next, the tab): it still has the focus,
+	 * but it is done with, so Enter is the question's. Tab hands every button its own Enter back.
+	 */
+	let clicked: Element | null = document.activeElement;
 	function key(e: KeyboardEvent) {
+		if (e.key === 'Tab') clicked = null;
 		if (ui.palette || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || e.repeat) return;
 		const t = e.target as HTMLElement;
 		if (t.closest('[role="dialog"]')) return;
 		if (t.tagName === 'TEXTAREA' || t.isContentEditable || (t.tagName === 'INPUT' && t !== field)) return;
 		if (e.key === 'Enter') {
-			// buttons outside the choices keep their own Enter
-			if (t.tagName === 'BUTTON' && !t.closest('.choices')) return;
+			// a button outside the choices keeps its own Enter, but not one just clicked
+			if (t.tagName === 'BUTTON' && t !== clicked && !t.closest('.choices')) return;
 			e.preventDefault();
 			if (feedback) next();
 			else check();
@@ -151,7 +157,7 @@
 	}
 </script>
 
-<svelte:window onkeydown={key} />
+<svelte:window onkeydown={key} onpointerdown={(e) => (clicked = (e.target as Element).closest('button'))} />
 
 <article class="q" class:compact bind:this={root} in:dissolve={{ duration: 200 }} aria-busy={!!busy || undefined}>
 	<header class="top">
