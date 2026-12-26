@@ -9,6 +9,13 @@ import { MAX_PICTURES, picturesIn, prepare, room } from '#lib/pictures.ts';
 
 /** A picture waiting in the draft: scaled and re-encoded, with a URL for its thumbnail. */
 export type DraftPicture = { id: number; blob: Blob; url: string };
+let nextPicture = 0;
+
+/**
+ * The words and pictures waiting in each message box, by its chat (a new chat's by its course), since the box is
+ * drawn afresh when the dock opens again or shows another tab.
+ */
+export const drafts = new Map<string, { text: string; pictures: DraftPicture[] }>();
 
 export abstract class Compose {
 	abstract readonly store: CourseStore;
@@ -29,14 +36,30 @@ export abstract class Compose {
 
 	agentOff = $derived(live.agent.value?.available === false);
 
-	text = $state('');
+	#draft = $state<{ text: string; pictures: DraftPicture[] }>({ text: '', pictures: [] });
+	/** Goes on with what was left in the box of `id` (see `drafts`), and leaves what goes in from here on. */
+	protected keep(id: string) {
+		const left = drafts.get(id);
+		if (left) this.#draft = left;
+		else drafts.set(id, this.#draft);
+	}
+	get text() {
+		return this.#draft.text;
+	}
+	set text(text: string) {
+		this.#draft.text = text;
+	}
+	get pictures() {
+		return this.#draft.pictures;
+	}
+	set pictures(pictures: DraftPicture[]) {
+		this.#draft.pictures = pictures;
+	}
 	sending = $state(false);
 	sendError = $state<string | null>(null);
-	pictures = $state<DraftPicture[]>([]);
 	/** pictures still being scaled down */
 	preparing = $state(0);
 	pictureError = $state<string | null>(null);
-	#nextPicture = 0;
 
 	/** Adds pasted, dropped or picked pictures to the draft, up to `MAX_PICTURES`. */
 	async addPictures(files: File[]) {
@@ -48,7 +71,7 @@ export abstract class Compose {
 			list.map(async (f) => {
 				try {
 					const blob = await prepare(f);
-					this.pictures.push({ id: this.#nextPicture++, blob, url: URL.createObjectURL(blob) });
+					this.pictures.push({ id: nextPicture++, blob, url: URL.createObjectURL(blob) });
 				} catch (err) {
 					this.pictureError = message(err);
 				} finally {

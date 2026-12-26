@@ -1,4 +1,13 @@
+<script lang="ts" module>
+	/**
+	 * What is done on each question so far, by its id. Its card is drawn afresh when the dock opens again or shows
+	 * another chat, and once answered (from above the message box to its place in the chat).
+	 */
+	const started = new Map<string, { marks: ChoiceMarks; typed: string; sure: number | null; thinking: string }>();
+</script>
+
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import Check from '@lucide/svelte/icons/check';
 	import X from '@lucide/svelte/icons/x';
 	import Flag from '@lucide/svelte/icons/flag';
@@ -30,7 +39,7 @@
 	 * tutor's latest open question) adds "Just tell me" under it: the tutor explains outright, then asks one check.
 	 * Once answered, its ⋯ also flags it as wrong or unclear (it stops counting toward levels and readiness), and
 	 * unflags it. With Typed answers on, a choice question is typed: the choice it matches for sure is sent as the
-	 * pick, anything else as typed, for the tutor to judge.
+	 * pick, anything else as typed, for the tutor to judge. Keyed by question id, so a new question starts clean.
 	 */
 	let { widget, rung = 'hint', tellChat }: { widget: Widget; rung?: StuckRung; tellChat?: string } = $props();
 
@@ -52,10 +61,12 @@
 		explainBack: 'In your own words, as if teaching a friend'
 	};
 
-	let marks = $state<ChoiceMarks>({ picks: [], out: [] });
-	let typed = $state('');
-	let sure = $state<number | null>(null);
-	let thinking = $state('');
+	const was = untrack(() => started.get(widget.id));
+	let marks = $state<ChoiceMarks>(was?.marks ?? { picks: [], out: [] });
+	let typed = $state(was?.typed ?? '');
+	let sure = $state<number | null>(was?.sure ?? null);
+	let thinking = $state(was?.thinking ?? '');
+	$effect(() => void started.set(widget.id, { marks, typed, sure, thinking }));
 	let busy = $state<'answer' | 'stuck' | null>(null);
 	let error = $state<string | null>(null);
 	let sent = $state<WidgetReply | null>(null);

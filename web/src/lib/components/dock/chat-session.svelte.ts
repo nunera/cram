@@ -20,6 +20,7 @@ export class ChatSession extends Compose {
 		super();
 		this.#store = store;
 		this.#chat = chat;
+		this.keep(chat().id);
 	}
 
 	get store(): CourseStore {

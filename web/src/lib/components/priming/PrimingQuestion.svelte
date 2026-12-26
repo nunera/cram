@@ -1,4 +1,10 @@
+<script lang="ts" module>
+	/** What is done on the question so far: it is drawn afresh when the dock opens again or shows another tab. */
+	let started: { id: string; marks: ChoiceMarks; response: string; sure: number | null; note: string } | null = null;
+</script>
+
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import Check from '@lucide/svelte/icons/check';
 	import Minus from '@lucide/svelte/icons/minus';
 	import X from '@lucide/svelte/icons/x';
@@ -50,10 +56,12 @@
 		onflag: () => void;
 	} = $props();
 
-	let marks = $state<ChoiceMarks>({ picks: [], out: [] });
-	let response = $state('');
-	let sure = $state<number | null>(null);
-	let note = $state('');
+	const was = untrack(() => (started?.id === q.id ? started : null));
+	let marks = $state<ChoiceMarks>(was?.marks ?? { picks: [], out: [] });
+	let response = $state(was?.response ?? '');
+	let sure = $state<number | null>(was?.sure ?? null);
+	let note = $state(was?.note ?? '');
+	$effect(() => void (started = { id: q.id, marks, response, sure, note }));
 	let noting = $state(false);
 	let field = $state<HTMLInputElement>();
 	let root = $state<HTMLElement>();
@@ -117,14 +125,20 @@
 		}
 	}
 
+	/**
+	 * The button clicked last, or the one this question came up from (Continue, Next, the tab): it still has the focus,
+	 * but it is done with, so Enter is the question's. Tab hands every button its own Enter back.
+	 */
+	let clicked: Element | null = document.activeElement;
 	function key(e: KeyboardEvent) {
+		if (e.key === 'Tab') clicked = null;
 		if (ui.palette || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || e.repeat) return;
 		const t = e.target as HTMLElement;
 		if (t.closest('[role="dialog"]')) return;
 		if (t.tagName === 'TEXTAREA' || t.isContentEditable || (t.tagName === 'INPUT' && t !== field)) return;
 		if (e.key === 'Enter') {
-			// buttons outside the choices keep their own Enter
-			if (t.tagName === 'BUTTON' && !t.closest('.choices')) return;
+			// a button outside the choices keeps its own Enter, but not one just clicked
+			if (t.tagName === 'BUTTON' && t !== clicked && !t.closest('.choices')) return;
 			e.preventDefault();
 			if (feedback) next();
 			else check();
@@ -151,7 +165,7 @@
 	}
 </script>
 
-<svelte:window onkeydown={key} />
+<svelte:window onkeydown={key} onpointerdown={(e) => (clicked = (e.target as Element).closest('button'))} />
 
 <article class="q" class:compact bind:this={root} in:dissolve={{ duration: 200 }} aria-busy={!!busy || undefined}>
 	<header class="top">
