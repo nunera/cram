@@ -20,6 +20,7 @@ import type {
 	CourseGraph,
 	CramSheet,
 	Event,
+	Folder,
 	Insights,
 	MergeReport,
 	Plan,
@@ -376,6 +377,8 @@ class Live {
 	state = $state<StreamState>('connecting');
 	readonly agent = new Resource<AgentInfo>(() => api.agent());
 	readonly courses = new Resource<Course[]>(() => api.courses());
+	/** Home's folders, loaded by what shows them. */
+	readonly folders = new Resource<Folder[]>(() => api.folders());
 	#stores = new Map<string, CourseStore>();
 	#close: (() => void) | undefined;
 	/** The stream dropped since it was last open (a retry goes `retrying` → `connecting` → `open`). */
@@ -446,12 +449,17 @@ class Live {
 			void this.agent.load();
 			return;
 		}
+		if (e.type === 'foldersChanged') {
+			if (this.folders.value) void this.folders.load();
+			return;
+		}
 		const chatId = e.type === 'chatMessage' ? e.message.chatId : e.chatId;
 		for (const s of this.#stores.values()) if (s.hasChat(chatId)) s.apply(e);
 	}
 
 	#refreshAll() {
 		void this.courses.load();
+		if (this.folders.value) void this.folders.load();
 		void this.agent.load();
 		together.refresh();
 		for (const s of this.#stores.values()) {

@@ -15,10 +15,12 @@ use serde_json::Value;
 
 use crate::error::{ApiErr, ApiResult};
 
+mod folders;
 mod notes;
 mod pins;
 mod voice;
 
+pub use folders::*;
 pub use notes::*;
 pub use voice::*;
 
@@ -58,6 +60,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/040_question_flags.sql"),
     include_str!("../migrations/041_short_titles.sql"),
     include_str!("../migrations/042_map_built.sql"),
+    include_str!("../migrations/043_folders.sql"),
 ];
 
 #[derive(Clone)]

@@ -42,6 +42,7 @@ import type {
 	OutgoingRequest,
 	SignInStatus,
 	Event,
+	Folder,
 	Familiarity,
 	ImportPreview,
 	Insights,
@@ -1091,6 +1092,7 @@ const SEED_PRIORS: Record<string, Omit<Prior, 'at'>> = {
 type Db = {
 	agent: AgentInfo;
 	courses: Course[];
+	folders: Folder[];
 	sources: Source[];
 	units: Unit[];
 	prereqs: Prereq[];
@@ -2221,6 +2223,7 @@ function seed(): Db {
 	return {
 		agent: { available: true, installed: true, version: '14.2.0', model: 'anthropic/claude-sonnet-5', models: ['anthropic/claude-sonnet-5', 'openai/gpt-6', 'groq/llama-5-fast'], noThinking: ['groq/llama-5-fast'], running: 1, error: '' },
 		courses: [course, other, ecen, fresh, calc],
+		folders: [],
 		sources,
 		units: [...units, ...ecenParts.units, ...freshParts.units, ...calcParts.units],
 		prereqs: [...prereqs, ...ecenParts.prereqs, ...freshParts.prereqs, ...calcParts.prereqs],
@@ -2258,6 +2261,16 @@ export function createFixture(): Api {
 		const c = db.courses.find((x) => x.id === cid);
 		if (!c) throw new Error('That course no longer exists.');
 		return c;
+	};
+	const folder = (fid: string) => {
+		const f = db.folders.find((x) => x.id === fid);
+		if (!f) throw new Error('Folder not found');
+		return f;
+	};
+	/** Takes a course out of whatever folder holds it; a folder left empty goes, as on the server. */
+	const leaveFolders = (cid: string) => {
+		for (const f of db.folders) f.courseIds = f.courseIds.filter((x) => x !== cid);
+		db.folders = db.folders.filter((f) => f.courseIds.length);
 	};
 	const unitsOf = (cid: string) => db.units.filter((u) => u.courseId === cid);
 	/** Each unit's step and Stay here (levels); a unit not in it is on the floor. */
@@ -3893,6 +3906,56 @@ export function createFixture(): Api {
 		async deleteCourse(cid) {
 			await tick();
 			db.courses = db.courses.filter((c) => c.id !== cid);
+			leaveFolders(cid);
+			emit({ type: 'foldersChanged' });
+		},
+		async folders() {
+			await tick();
+			return clone(db.folders);
+		},
+		async createFolder(b) {
+			await tick();
+			if (!b.courseIds.length) throw new Error('A folder needs a course.');
+			for (const cid of b.courseIds) course(cid);
+			const name = (b.name ?? '').split(/\s+/).filter(Boolean).join(' ').slice(0, 60);
+			for (const cid of b.courseIds) leaveFolders(cid);
+			const f: Folder = { id: id('folder'), name: name || 'Folder', courseIds: [...new Set(b.courseIds)], createdAt: now() };
+			db.folders.push(f);
+			emit({ type: 'foldersChanged' });
+			return clone(f);
+		},
+		async renameFolder(fid, b) {
+			await tick();
+			const name = b.name.split(/\s+/).filter(Boolean).join(' ').slice(0, 60);
+			if (!name) throw new Error('Give the folder a name.');
+			const f = folder(fid);
+			f.name = name;
+			emit({ type: 'foldersChanged' });
+			return clone(f);
+		},
+		async addToFolder(fid, b) {
+			await tick();
+			const f = folder(fid);
+			course(b.courseId);
+			if (!f.courseIds.includes(b.courseId)) {
+				leaveFolders(b.courseId);
+				f.courseIds.push(b.courseId);
+			}
+			emit({ type: 'foldersChanged' });
+			return clone(f);
+		},
+		async removeFromFolder(fid, cid) {
+			await tick();
+			const f = folder(fid);
+			if (!f.courseIds.includes(cid)) throw new Error('That course in the folder not found');
+			leaveFolders(cid);
+			emit({ type: 'foldersChanged' });
+		},
+		async deleteFolder(fid) {
+			await tick();
+			folder(fid);
+			db.folders = db.folders.filter((f) => f.id !== fid);
+			emit({ type: 'foldersChanged' });
 		},
 		async createQuick(b, files) {
 			await tick();

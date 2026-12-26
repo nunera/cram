@@ -172,6 +172,7 @@ pub fn router(app: AppRef, guard: Guard) -> Router {
         .merge(crate::levels::routes())
         .merge(crate::notes_study::routes())
         .merge(crate::flags::routes())
+        .merge(crate::folders::routes())
         .fallback(|| async { ApiErr::not_found("API route") });
     let router = Router::new().nest("/api", api).fallback(spa).with_state(app);
     guard::protect(router, guard)
@@ -278,6 +279,8 @@ async fn delete_course(State(app): S, Path(id): Path<String>) -> ApiResult<Statu
     }
     platform::remove_dir(&app.course_dir(&id)).await;
     app.emit(Event::CourseChanged { course_id: id });
+    // it may have been in a folder, and the folder goes with its last course
+    app.emit(Event::FoldersChanged);
     Ok(StatusCode::NO_CONTENT)
 }
 

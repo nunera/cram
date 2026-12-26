@@ -825,6 +825,7 @@ version = "0.1.1"
 dependencies = [
  "anyhow",
  "cram-server",
+ "gtk",
  "serde_json",
  "tauri",
  "tauri-build",
@@ -833,6 +834,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "webkit2gtk",
+ "windows",
 ]
 
 [[package]]

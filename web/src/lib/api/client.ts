@@ -34,6 +34,9 @@ import type {
 	CramSheet,
 	DuelAnswer,
 	Event,
+	Folder,
+	FolderAdd,
+	FolderPatch,
 	GradeInput,
 	GradeResult,
 	HearRequest,
@@ -66,6 +69,7 @@ import type {
 	MergeReport,
 	NewChat,
 	NewCourse,
+	NewFolder,
 	NewQuickCram,
 	NewLink,
 	Plan,
@@ -143,6 +147,17 @@ export interface Api {
 	createCourse(body: NewCourse): Promise<Course>;
 	patchCourse(id: string, body: CoursePatch): Promise<Course>;
 	deleteCourse(id: string): Promise<void>;
+	/** Home's folders, oldest first (`foldersChanged` says when to ask again). */
+	folders(): Promise<Folder[]>;
+	/** A folder of these courses, empty name for "Folder"; a course that was in another folder leaves it. */
+	createFolder(body: NewFolder): Promise<Folder>;
+	renameFolder(id: string, body: FolderPatch): Promise<Folder>;
+	/** Puts a course in the folder, out of the one it was in. */
+	addToFolder(id: string, body: FolderAdd): Promise<Folder>;
+	/** Takes a course out; the folder goes with its last. */
+	removeFromFolder(id: string, courseId: string): Promise<void>;
+	/** Removes the folder only: its courses go back on Home. */
+	deleteFolder(id: string): Promise<void>;
 	/**
 	 * A quick cram in one go: a light course with one unit (the topic), the links and files as its sources and the
 	 * Tutor chat on the unit. Every link is checked first; when anything fails nothing is left behind.
@@ -524,6 +539,12 @@ export const http: Api = {
 	createCourse: (b) => call('POST', '/courses', b),
 	patchCourse: (id, b) => call('PATCH', `/courses/${enc(id)}`, b),
 	deleteCourse: (id) => call('DELETE', `/courses/${enc(id)}`),
+	folders: () => call('GET', '/folders'),
+	createFolder: (b) => call('POST', '/folders', b),
+	renameFolder: (id, b) => call('PATCH', `/folders/${enc(id)}`, b),
+	addToFolder: (id, b) => call('POST', `/folders/${enc(id)}/courses`, b),
+	removeFromFolder: (id, courseId) => call('DELETE', `/folders/${enc(id)}/courses/${enc(courseId)}`),
+	deleteFolder: (id) => call('DELETE', `/folders/${enc(id)}`),
 	createQuick(b, files) {
 		const form = new FormData();
 		form.append('quick', JSON.stringify(b));

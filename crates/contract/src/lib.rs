@@ -16,6 +16,8 @@ mod bank;
 pub use bank::*;
 mod exam_prep;
 pub use exam_prep::*;
+mod folders;
+pub use folders::*;
 mod habits;
 pub use habits::*;
 mod levels;
@@ -1629,6 +1631,8 @@ pub enum Event {
     CourseChanged {
         course_id: Id,
     },
+    /// Folders were made, renamed, filled, emptied or removed: refetch `/api/folders`.
+    FoldersChanged,
     /// Publishing the course got further: `sent` of `total` bytes are up (0 of the total once it is packed).
     ShareProgress {
         course_id: Id,
@@ -3100,6 +3104,10 @@ pub fn write_bindings(path: impl AsRef<std::path::Path>) -> Result<(), specta_ty
         VoiceStatus,
         VoiceStart,
         VoicePatch,
+        Folder,
+        NewFolder,
+        FolderPatch,
+        FolderAdd,
         QuestionFlag,
     );
     specta_typescript::Typescript::default().export_to(path, &types, specta_serde::Format)

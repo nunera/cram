@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { comfort } from '#lib/comfort/comfort.svelte.ts';
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
+	import FolderInput from '@lucide/svelte/icons/folder-input';
+	import FolderOutput from '@lucide/svelte/icons/folder-output';
 	import Zap from '@lucide/svelte/icons/zap';
 	import { untrack } from 'svelte';
 	import CourseDelete from '#lib/components/CourseDelete.svelte';
@@ -9,6 +11,7 @@
 	import { live } from '#lib/api/events.svelte.ts';
 	import type { Course } from '#lib/api/bindings.ts';
 	import { pct } from '#lib/format.ts';
+	import { putInFolder, takeOut } from '#lib/components/home/folder-actions.ts';
 	import { headline, todayLeft } from '#lib/components/home/headline.ts';
 
 	/**
@@ -18,9 +21,15 @@
 	 * the course says what to do, and Home's chips (home/Ask.svelte) and the bell's inbox say what is ready and Continue.
 	 * The pane opens the course (a quick cram opens on its tutor chat); a ⋯ in its corner, shown on hover, deletes it
 	 * after asking in place. Every pane is the same size: name and subject keep to one line (the whole in a tooltip)
-	 * and Ready sits at the bottom. On a phone the headline becomes the eyebrow over the name.
+	 * and Ready sits at the bottom. On a phone the headline becomes the eyebrow over the name. The ⋯ also moves the
+	 * course between folders (`folderId`: the one it is in), for whoever isn't dragging.
 	 */
-	let { course }: { course: Course } = $props();
+	let { course, folderId = null }: { course: Course; folderId?: string | null } = $props();
+
+	const moves = $derived([
+		...(folderId ? [{ label: 'Take out of folder', icon: FolderOutput, run: () => void takeOut(folderId, course.id) }] : []),
+		...(live.folders.value ?? []).filter((f) => f.id !== folderId).map((f) => ({ label: `Move to ${f.name}`, icon: FolderInput, run: () => void putInFolder(f.id, course.id) }))
+	]);
 
 	const store = $derived(live.course(course.id));
 	$effect(() => {
@@ -86,7 +95,7 @@
 			<Meter value={ready?.ready ?? 0} label={ready ? `Ready ${pct(ready.ready)}: ${ready.unitsStrong} of ${ready.unitsTotal} units strong` : 'Ready: not loaded yet'} />
 		</div>
 	</a>
-	<CourseDelete {course} cover />
+	<CourseDelete {course} cover extra={moves} />
 </div>
 
 <style>

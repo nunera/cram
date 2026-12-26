@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Component } from 'svelte';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import Button from '#lib/dx/Button.svelte';
@@ -12,8 +13,13 @@
 	 * A small ⋯ beside a course with one step, Delete course, which asks in place before anything goes: on a Home
 	 * pane (`cover`) the question covers the pane, in a list row it takes the row's width. Deleting drops the course
 	 * from the live list at once, so its pane or row goes; a failure says so in the notice and the course stays.
+	 * `extra` are more steps above it (Home's "Move to a folder").
 	 */
-	let { course, cover = false }: { course: Pick<Course, 'id' | 'title'>; cover?: boolean } = $props();
+	let {
+		course,
+		cover = false,
+		extra = []
+	}: { course: Pick<Course, 'id' | 'title'>; cover?: boolean; extra?: { label: string; icon: Component<{ 'aria-hidden'?: boolean | 'true' | 'false' }>; run: () => void }[] } = $props();
 
 	let open = $state(false);
 	let asking = $state(false);
@@ -47,6 +53,11 @@
 	function ask() {
 		open = false;
 		asking = true;
+	}
+	function step(run: () => void) {
+		open = false;
+		button?.focus();
+		run();
 	}
 	function cancel() {
 		asking = false;
@@ -102,6 +113,9 @@
 		{#if open}
 			<!-- svelte-ignore a11y_interactive_supports_focus -->
 			<div bind:this={list} {id} class="list dx-pane dx-raised" role="menu" aria-label={`More for ${course.title}`} tabindex="-1" onkeydown={menuKey} transition:dissolve={{ duration: 120 }}>
+				{#each extra as e (e.label)}
+					<button type="button" role="menuitem" class="item go dx-dith" onclick={() => step(e.run)}><e.icon aria-hidden="true" />{e.label}</button>
+				{/each}
 				<button type="button" role="menuitem" class="item dx-dith" onclick={ask}><Trash2 aria-hidden="true" />Delete course</button>
 			</div>
 		{/if}
@@ -147,6 +161,10 @@
 		color: var(--dx-a2);
 		text-align: start;
 		cursor: pointer;
+	}
+	/* moving is not the dangerous step: only Delete is in the warning colour */
+	.item.go {
+		color: var(--dx-ink);
 	}
 	.item > :global(svg) {
 		inline-size: 14px;
