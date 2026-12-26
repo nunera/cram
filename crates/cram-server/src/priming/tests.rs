@@ -483,7 +483,7 @@ async fn a_miss_counts_against_a_unit_mastered_after_the_session_was_opened() {
     tokio::time::sleep(Duration::from_millis(5)).await;
     let s = not_learned(&app, &s).await;
     let r = finish(&app, s.id).await.expect("finish");
-    assert_eq!(r.back, [asked.clone()]);
+    assert_eq!(r.back, std::slice::from_ref(&asked));
     assert_ne!(status_on_map(&app, &course.id, &asked).await, UnitStatus::Mastered);
 }
 
