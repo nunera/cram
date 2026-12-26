@@ -1,5 +1,5 @@
 <script lang="ts">
-	import X from '@lucide/svelte/icons/x';
+	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import Button from '#lib/dx/Button.svelte';
 	import { dissolve, levelTile } from '#lib/dx/dither.ts';
 	import { ink } from '#lib/dx/theme.svelte.ts';
@@ -11,8 +11,8 @@
 
 	/**
 	 * An open folder: a pane over a dithered scrim with the folder's name (click it to rename) and its courses as
-	 * the panes they are on Home. A course dragged out of the pane lets the folder go and can be dropped on Home. Esc
-	 * and the scrim close it; Ungroup puts every course back on Home.
+	 * the panes they are on Home, each in its own colours. The arrow (or Esc, or the scrim) goes back to Home; a course
+	 * dragged out of the pane lets the folder go and can be dropped on Home; Ungroup puts every course back on Home.
 	 */
 	let {
 		folder,
@@ -80,13 +80,13 @@
 	transition:dissolve={{ duration: 200 }}
 >
 	<header>
+		<button type="button" class="dx-icon back" aria-label="Back to your courses" title="Back to your courses (Esc)" onclick={onclose}><ArrowLeft /></button>
 		<div class="who">
 			<span id={`${id}-n`} class="sr">{folder.name}</span>
 			<FolderName name={folder.name} {onrename} bind:editing={renaming} size="panel" />
 			<p class="dx-label">{courses.length} {courses.length === 1 ? 'course' : 'courses'}. Drag one out to take it out.</p>
 		</div>
 		<Button variant="quiet" onclick={onungroup} title="Put every course back on Home and remove the folder">Ungroup</Button>
-		<button type="button" class="dx-icon" aria-label="Close" title="Close (Esc)" onclick={onclose}><X /></button>
 	</header>
 	<div class="grid">
 		{#each courses as c (c.id)}
@@ -127,6 +127,9 @@
 		gap: 10px;
 		padding: 18px 18px 14px 22px;
 		border-block-end: 1px solid var(--dx-line);
+	}
+	.back {
+		margin-block-start: 2px;
 	}
 	.who {
 		flex: 1;

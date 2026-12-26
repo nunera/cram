@@ -86,6 +86,8 @@
 		border-radius: var(--dx-r);
 		background: none;
 		color: var(--dx-ink);
+		/* buttons and fields do not inherit the pixel face from .dx-pixel */
+		font-family: var(--dx-pixel);
 		text-align: start;
 		cursor: text;
 		transition: border-color 140ms var(--dx-ease);
@@ -118,6 +120,7 @@
 		}
 	}
 	.rename {
+		font-family: var(--dx-pixel);
 		min-block-size: 0;
 		padding: 1px 6px;
 		margin-inline-start: -6px;
