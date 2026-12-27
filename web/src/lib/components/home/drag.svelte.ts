@@ -5,6 +5,7 @@
  * back. Inside an open folder, leaving the folder's pane lets the folder go (`onleave`: Home closes it) so the course
  * can be dropped on Home. Pointer events, because HTML drag and drop does not do touch and has no lifted copy.
  */
+import { perFrame } from '../../dx/frame.ts';
 import { dropFor, type Drop, type Target } from './folders.ts';
 
 /** The course in the pointer's hand: where it is and how big it was where it was picked up. */
@@ -104,9 +105,14 @@ export class Drag {
 			else if (!p.touch && far > MOVE_PX) this.#lift(e.clientX, e.clientY);
 			return;
 		}
-		this.held = { ...this.held, x: e.clientX, y: e.clientY };
-		this.#aim(e.clientX, e.clientY);
+		this.#follow(e.clientX, e.clientY);
 	}
+
+	readonly #follow = perFrame((x: number, y: number) => {
+		if (!this.held) return;
+		this.held = { ...this.held, x, y };
+		this.#aim(x, y);
+	});
 
 	/** What is under the pointer: the open folder's pane, a course or folder on Home, or bare Home. */
 	#aim(x: number, y: number): void {
@@ -145,6 +151,8 @@ export class Drag {
 
 	/** Pointer up (`drop`: put it down where it is) or anything that ends a press (put it back). */
 	#release(drop: boolean): void {
+		if (drop) this.#follow.flush();
+		else this.#follow.stop();
 		const p = this.#press;
 		const held = this.held;
 		const over = this.over;
