@@ -345,7 +345,6 @@
 	class:edge-peek={edgePeek}
 	class:dock-open={dockOpen}
 	data-dock={focused ? 'full' : !dockOpen ? 'closed' : dock.size}
-	style:--dock-w={`${dock.width}px`}
 >
 	<header class="top dx-pane">
 		<a href="/" class="home" aria-label="CRAM, all courses" title="All courses"><Logo size={22} word={false} /></a>
@@ -415,7 +414,7 @@
 		</div>
 	</aside>
 
-	<div class="area" bind:this={area}>
+	<div class="area" bind:this={area} style:--dock-w={`${dock.width}px`}>
 		<main class="main">
 			<div class="banner"><AgentBanner /></div>
 			<div class="screen">{@render children()}</div>
@@ -474,6 +473,8 @@
 	.shell {
 		--rail: 232px;
 		block-size: 100dvh;
+		/* the dock slides past the window's edge while its own is dragged */
+		overflow: clip;
 		display: grid;
 		grid-template-columns: var(--rail) minmax(0, 1fr);
 		grid-template-rows: minmax(0, 1fr);
@@ -788,6 +789,13 @@
 	}
 
 	/* ── the screen and the dock ── */
+	/* how wide the dock is: for `.area` alone. Inherited, as variables are, a drag of the dock's edge would have the
+	   browser work out the style of every element in it again at each step (scripts/check-shell-vars.mjs) */
+	@property --dock-w {
+		syntax: '<length>';
+		inherits: false;
+		initial-value: 440px;
+	}
 	.area {
 		grid-area: area;
 		min-inline-size: 0;
@@ -937,7 +945,6 @@
 		display: grid;
 		min-inline-size: 0;
 		min-block-size: 0;
-		container-type: inline-size;
 	}
 
 	/*

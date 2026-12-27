@@ -96,7 +96,7 @@
 {/if}
 
 {#if drag.held && held}
-	<div class="ghost" inert aria-hidden="true" style:left={`${drag.held.x - drag.held.grabX}px`} style:top={`${drag.held.y - drag.held.grabY}px`} style:width={`${drag.held.w}px`} style:height={`${drag.held.h}px`}>
+	<div class="ghost" inert aria-hidden="true" style:translate={`${drag.held.x - drag.held.grabX}px ${drag.held.y - drag.held.grabY}px`} style:width={`${drag.held.w}px`} style:height={`${drag.held.h}px`}>
 		<CourseTint course={held}><CoursePane course={held} /></CourseTint>
 	</div>
 {/if}
@@ -157,9 +157,11 @@
 		inline-size: 13px;
 		block-size: 13px;
 	}
-	/* the course in the pointer's hand */
+	/* the course in the pointer's hand: a layer of its own, which moves without being drawn again */
 	.ghost {
 		position: fixed;
+		inset: 0 auto auto 0;
+		will-change: translate;
 		z-index: 70;
 		display: grid;
 		pointer-events: none;

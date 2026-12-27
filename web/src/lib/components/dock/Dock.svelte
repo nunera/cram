@@ -5,19 +5,21 @@
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import Columns2 from '@lucide/svelte/icons/columns-2';
 	import Maximize2 from '@lucide/svelte/icons/maximize-2';
-	import { untrack } from 'svelte';
+	import { flushSync, untrack } from 'svelte';
 	import Button from '#lib/dx/Button.svelte';
 	import Orbit from '#lib/dx/Orbit.svelte';
 	import { dissolve } from '#lib/dx/dither.ts';
 	import ChatList from './ChatList.svelte';
 	import ChatView from './ChatView.svelte';
 	import NewChatView from './NewChatView.svelte';
+	import { DOCK_MIN, aim, keepUp, type Room } from './resize.ts';
 	import { DOCK_VIEWS, type DockViewDef } from './views.ts';
 	import { drafts } from './compose.svelte.ts';
 	import { draftFor, type NewChatDraft } from './new-chat.ts';
 	import type { CourseStore } from '#lib/api/events.svelte.ts';
 	import type { Chat, ChatRole } from '#lib/api/bindings.ts';
-	import { DOCK_MIN, NEW_TAB, tabView, type DockSize, type OpenSize } from '#lib/dock.svelte.ts';
+	import { perFrame } from '#lib/dx/frame.ts';
+	import { NEW_TAB, tabView, type OpenSize } from '#lib/dock.svelte.ts';
 	import { ROLE_ABOUT, ROLE_HUE, ROLE_LABEL } from '#lib/model.ts';
 	import { hueAccent } from '#lib/dx/palettes.ts';
 	import { deleteChats, startChat } from '#lib/actions.ts';
@@ -27,7 +29,7 @@
 	 * The agent dock: the course's chats (and views such as Find what you know) as tabs over the one showing. It sits
 	 * on the right of every course screen at one of four sizes, remembered per course: closed, a side column (drag its
 	 * edge to any width), half and half with the screen, or the whole screen. Dragging snaps to half near the middle,
-	 * to full near the left and closes near the right edge; the buttons in its bar do each directly. Every chat of
+	 * to full near the left and closes near the right edge (resize.ts); the buttons in its bar do each directly. Every chat of
 	 * the course is one click away in All chats, where many can be ticked and deleted at once. + opens a new chat at
 	 * once (a draft until its first message, NewChatView). On phones it is a full-screen layer. `focus` (Focus mode, a tutor
 	 * lesson filling the screen): the bar holds only the lesson's name and Show everything, which calls it.
@@ -61,6 +63,10 @@
 		const id = store.id;
 		if (!d.tabs.length && fallback) untrack(() => ui.dock.show(id, fallback.id));
 	});
+
+	/** the bar's width, for what a narrow one leaves out. Not a container query: at every new width of a container WebKit and
+	 * Firefox work out styles all over again, and the bar gets one at each step of a drag */
+	let barWidth = $state(0);
 
 	// All chats: a panel over the dock
 	let listOpen = $state(false);
@@ -138,39 +144,59 @@
 		if (untrack(() => fullscreen) && document.fullscreenElement) void document.exitFullscreen().catch(() => {});
 	});
 
-	// ── drag the edge: any width at the side; near the middle snaps to half, near the left to full, near the right closes
-	let drag = $state<{ left: number; right: number } | null>(null);
-	let preview = $state<DockSize | null>(null);
-	function snap(x: number): { size: DockSize; width: number } {
-		if (!drag) return { size: d.size, width: d.width };
-		const span = drag.right - drag.left;
-		const width = drag.right - x;
-		if (width < 180) return { size: 'closed', width: d.width };
-		if (width > span - 140) return { size: 'full', width: d.width };
-		if (Math.abs(width - span / 2) < 28) return { size: 'half', width: d.width };
-		return { size: 'side', width: Math.max(DOCK_MIN, Math.min(span - 320, width)) };
-	}
+	// ── drag the edge (resize.ts)
+	let el = $state<HTMLElement>();
+	/** what the screen and the dock share, while the edge is held */
+	let held = $state<Room | null>(null);
+	/** letting go here closes the dock */
+	let closing = $state(false);
+	/** how far the dock is slid from where it is laid out, in px */
+	let slid = $state(0);
+	const keep = keepUp(
+		(to) => {
+			const start = performance.now();
+			if (to.size === 'side') ui.dock.setWidth(store.id, to.width);
+			else if (to.size !== d.size) ui.dock.resize(store.id, to.size);
+			flushSync();
+			void el!.offsetWidth; // asking for it is what lays the page out
+			return performance.now() - start;
+		},
+		(to) => (slid = to ? el!.offsetWidth - to.width : 0)
+	);
+	const follow = perFrame((x: number) => {
+		const to = aim(x, held!);
+		closing = to.closing;
+		keep.to(to);
+	});
 	function grab(e: PointerEvent) {
-		const r = area?.getBoundingClientRect();
-		if (!r) return;
-		drag = { left: r.left, right: r.right };
-		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-	}
-	function move(e: PointerEvent) {
-		if (!drag) return;
-		const s = snap(e.clientX);
-		preview = s.size === 'closed' ? 'closed' : null;
-		if (s.size === 'side') ui.dock.setWidth(store.id, s.width);
-		else if (s.size !== 'closed' && s.size !== d.size) ui.dock.resize(store.id, s.size);
+		if (e.button !== 0 || !area) return;
+		const r = area.getBoundingClientRect();
+		const s = getComputedStyle(area);
+		held = { left: r.left + parseFloat(s.paddingInlineStart), right: r.right, gap: parseFloat(s.columnGap) };
+		const edge = e.currentTarget as HTMLElement;
+		edge.setPointerCapture(e.pointerId);
+		// for the arrow keys: a press here selects no text (below), and so would not take the focus either
+		edge.focus({ preventScroll: true });
 	}
 	function drop(e: PointerEvent) {
-		if (!drag) return;
-		const s = snap(e.clientX);
-		drag = null;
-		preview = null;
-		if (s.size === 'closed') ui.dock.close(store.id);
-		else ui.dock.save();
+		if (!held) return;
+		if (e.type === 'pointerup') {
+			follow.flush();
+			keep.settle();
+			if (closing) ui.dock.close(store.id);
+			else ui.dock.save();
+		} else {
+			// called off, it stays where it was last laid out
+			follow.stop();
+			keep.stop();
+		}
+		held = null;
+		closing = false;
 	}
+	$effect(() => () => {
+		follow.stop();
+		keep.stop();
+	});
 	function edgeKey(e: KeyboardEvent) {
 		const step = e.key === 'ArrowLeft' ? 32 : e.key === 'ArrowRight' ? -32 : 0;
 		if (!step) return;
@@ -180,7 +206,17 @@
 	}
 </script>
 
-<aside class="dock dx-pane" class:focusing={!!focus} class:closing={preview === 'closed'} class:dragging={!!drag} data-size={d.size} aria-label="Agents">
+<aside
+	class="dock dx-pane"
+	class:focusing={!!focus}
+	class:closing
+	class:dragging={!!held}
+	class:sliding={slid !== 0}
+	style:transform={slid ? `translateX(${slid}px)` : undefined}
+	data-size={d.size}
+	aria-label="Agents"
+	bind:this={el}
+>
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 	<div
 		class="edge"
@@ -192,9 +228,10 @@
 		tabindex="0"
 		title="Drag to resize: to the middle for half and half, to the left for full screen"
 		onpointerdown={grab}
-		onpointermove={move}
+		onpointermove={(e) => held && follow(e.clientX)}
 		onpointerup={drop}
 		onpointercancel={drop}
+		onmousedown={(e) => e.preventDefault()}
 		onkeydown={edgeKey}
 	></div>
 
@@ -205,7 +242,7 @@
 			<Button variant="quiet" onclick={focus}>Show everything <kbd class="k">esc</kbd></Button>
 		</header>
 	{:else}
-		<header class="bar">
+		<header class="bar" class:narrow={barWidth > 0 && barWidth <= 418} bind:clientWidth={barWidth}>
 			<div class="tabs" role="tablist" aria-label="Open chats">
 				{#each tabs as t (t.id)}
 					{@const on = t.id === shown?.id}
@@ -317,6 +354,22 @@
 	}
 	.dock.closing {
 		opacity: 0.35;
+	}
+	/* slid to the pointer: a layer of its own, which moves without being drawn again, over the screen. What it uncovers
+	   at its right when it widens is more of the same pane, from under its rounded corners on */
+	.dock.sliding {
+		z-index: 4;
+		will-change: transform;
+	}
+	.dock.sliding::after {
+		content: '';
+		position: absolute;
+		z-index: -1;
+		inset-block: -1px;
+		inset-inline-start: calc(100% - 16px);
+		inline-size: 100vw;
+		background: inherit;
+		border-block: 1px solid var(--dx-line);
 	}
 	.edge {
 		position: absolute;
@@ -572,10 +625,8 @@
 		padding-block-start: 2px;
 	}
 	/* narrow side column: the words of All chats go, the count stays */
-	@container (max-width: 420px) {
-		.pick-word {
-			display: none;
-		}
+	.narrow .pick-word {
+		display: none;
 	}
 	@media (pointer: coarse) {
 		.tab > button:first-child,

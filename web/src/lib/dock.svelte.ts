@@ -11,6 +11,7 @@
  */
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
+import { DOCK_MIN } from './components/dock/resize.ts';
 import type { DockViewId } from './components/dock/views.ts';
 import { ROLES, type NewChatDraft } from './components/dock/new-chat.ts';
 import { theme } from './dx/theme.svelte.ts';
@@ -21,7 +22,6 @@ export type OpenSize = Exclude<DockSize, 'closed'>;
 export type DockTab = string;
 export type CourseDock = { tabs: DockTab[]; active: DockTab | null; size: DockSize; width: number; last: OpenSize; draft: NewChatDraft | null };
 
-export const DOCK_MIN = 320;
 export const DOCK_DEFAULT = 440;
 const KEY = 'cram.dock';
 const SIZES: readonly DockSize[] = ['closed', 'side', 'half', 'full'];

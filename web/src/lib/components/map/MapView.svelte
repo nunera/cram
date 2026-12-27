@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import Lock from '@lucide/svelte/icons/lock';
 	import Maximize from '@lucide/svelte/icons/maximize';
 	import ZoomIn from '@lucide/svelte/icons/zoom-in';
@@ -15,14 +16,15 @@
 	import { STATUS_WORD, studiesUnit, topoOrder } from '#lib/model.ts';
 	import { lastSeen } from '#lib/last.svelte.ts';
 	import { chapterTitle, pct } from '#lib/format.ts';
+	import { perFrame } from '#lib/dx/frame.ts';
 	import { watchScreenSize } from '#lib/dx/screen.ts';
 	import { ui } from '#lib/ui.svelte.ts';
 	import { viewTab } from '#lib/dock.svelte.ts';
 	import ChatStack from './ChatStack.svelte';
 	import { dockChats } from './chats.ts';
-	import { NODE_H, NODE_W, computeLayout, edgePath, rankLayout } from './layout.ts';
+	import { NODE_H, NODE_W, computeLayout, edgePath, rankLayout, type Band } from './layout.ts';
 	import { studyRoute } from './route.ts';
-	import { VIEW_PAD, fitAllView, hiddenAbove, startView, topTy } from './view.ts';
+	import { VIEW_PAD, fitAllView, hiddenAbove, startView, topTy, type View } from './view.ts';
 	import { labelSweep, moduleHues } from './hues.ts';
 	import { glowCovers, glowGrid, glowPlace, type GlowGrid, type GlowJob } from './glow.ts';
 	import { fillHeight, levelFill, statusFill } from './fills.ts';
@@ -44,6 +46,13 @@
 	// dagre runs only when units or prerequisites change; a drag just re-places cards on top of it
 	const ranked = $derived(rankLayout(g));
 	const L = $derived(computeLayout(g, moved, ranked));
+	/** The box the links are drawn in. It holds while a card is in hand: a new one draws every link again, and what is
+	 * carried out of it shows all the same. */
+	let sheet = $state.raw(untrack(() => L.bounds));
+	$effect.pre(() => {
+		const { bounds } = L;
+		if (!moved.size) sheet = bounds;
+	});
 	const stateOf = $derived(new Map(g.states.map((s) => [s.unitId, s])));
 	// each chat on its unit's card, or in the Course chats tray
 	const docks = $derived(dockChats(g.chats, new Set(g.units.map((u) => u.id))));
@@ -175,9 +184,9 @@
 		};
 	});
 
-	/** Frames the map (view.ts): whole when it fits readably, else from its top, or down at the unit to look at. */
-	function fit(smooth = true) {
-		if (!vw || !vh) return;
+	/** Where the map starts (view.ts): whole when it fits readably, else from its top, or down at the unit to look at. */
+	const start = $derived.by(() => {
+		if (!vw || !vh) return null;
 		const first = g.states
 			.filter((s) => s.status === 'learning' || s.status === 'ready')
 			.map((s) => L.units.get(s.unitId))
@@ -185,20 +194,17 @@
 			.sort((a, c) => a.y - c.y || a.x - c.x)[0];
 		const mark = route.here ?? route.next;
 		const focus = (from ? L.units.get(from) : undefined) ?? (mark ? L.units.get(mark) : undefined) ?? first ?? null;
-		const v = startView(L.bounds, vw, vh, focus, { w: NODE_W, h: NODE_H });
+		return startView(L.bounds, vw, vh, focus, { w: NODE_W, h: NODE_H });
+	});
+	function frame(v: View, smooth = true) {
 		animate = smooth && !reducedMotion();
 		k = v.k;
 		tx = v.tx;
 		ty = v.ty;
 	}
 	/** Explicit Fit action: zoom out as far as needed to show every card at once. */
-	function fitAll(smooth = true) {
-		if (!vw || !vh) return;
-		const v = fitAllView(L.bounds, vw, vh);
-		animate = smooth && !reducedMotion();
-		k = v.k;
-		tx = v.tx;
-		ty = v.ty;
+	function fitAll() {
+		if (vw && vh) frame(fitAllView(L.bounds, vw, vh));
 	}
 	// rows above the top edge: the map says so, and the cue takes you up
 	const above = $derived(g.units.length > 0 && hiddenAbove(L.bounds, k, ty));
@@ -207,12 +213,21 @@
 		animate = !reducedMotion();
 		ty = topTy(L.bounds, k);
 	}
-	// frame the map when it first appears and as it grows, until the learner moves it
+	/** how long a new size must last before the map is framed for it, in ms */
+	const SETTLE = 120;
+	let framedFor = '';
+	// frame the map when it first appears and as it grows, until the learner moves it; at a new size once that settles, so
+	// the map holds still while the dock's edge or the window's is dragged
 	$effect(() => {
-		void L.bounds.w;
-		void L.bounds.h;
-		void g.units.length;
-		if (!touched && vw && vh) fit(g.units.length > 0);
+		const v = start;
+		const smooth = g.units.length > 0;
+		if (!v || touched) return;
+		const size = `${vw} ${vh}`;
+		const settled = !framedFor || framedFor === size;
+		framedFor = size;
+		if (settled) return frame(v, smooth);
+		const id = setTimeout(() => frame(v, smooth), SETTLE);
+		return () => clearTimeout(id);
 	});
 
 	function zoomAt(f: number, cx = vw / 2, cy = vh / 2) {
@@ -261,19 +276,26 @@
 			edgeSel = null;
 		}
 	}
-	function groundMove(e: PointerEvent) {
-		if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+	const follow = perFrame(() => {
 		if (pinch && pointers.size === 2) {
 			const [a, b] = [...pointers.values()];
 			const d = Math.hypot(a.x - b.x, a.y - b.y);
 			zoomAt((pinch.k * d) / pinch.d / k, pinch.cx, pinch.cy);
 		} else if (pan) {
+			const [p] = pointers.values();
 			touched = true;
-			tx = pan.tx + e.clientX - pan.x;
-			ty = pan.ty + e.clientY - pan.y;
+			tx = pan.tx + p.x - pan.x;
+			ty = pan.ty + p.y - pan.y;
 		}
+	});
+	function groundMove(e: PointerEvent) {
+		if (!pointers.has(e.pointerId)) return;
+		pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+		follow();
 	}
 	function groundUp(e: PointerEvent) {
+		if (!pointers.has(e.pointerId)) return;
+		follow.flush();
 		pointers.delete(e.pointerId);
 		if (pointers.size < 2) pinch = null;
 		if (!pointers.size) pan = null;
@@ -286,22 +308,32 @@
 		drag = { id, sx: e.clientX, sy: e.clientY, ox: p.x, oy: p.y, moved: false, shift: e.shiftKey, pointer: e.pointerId };
 		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
 	}
-	function unitMove(e: PointerEvent) {
-		if (!drag || e.pointerId !== drag.pointer) return;
-		const dx = e.clientX - drag.sx;
-		const dy = e.clientY - drag.sy;
-		if (!drag.moved && Math.hypot(dx, dy) < 5) return;
-		drag.moved = true;
+	/** the card in hand (or the link drawn from it) at the pointer */
+	const carry = perFrame((x: number, y: number) => {
+		if (!drag) return;
 		if (drag.shift) {
-			const w = toWorld(e.clientX, e.clientY);
+			const w = toWorld(x, y);
 			link = { from: drag.id, x: w.x, y: w.y };
 		} else {
-			moved.set(drag.id, { x: drag.ox + dx / k, y: drag.oy + dy / k });
+			moved.set(drag.id, { x: drag.ox + (x - drag.sx) / k, y: drag.oy + (y - drag.sy) / k });
 			moved = new Map(moved);
 		}
+	});
+	function unitMove(e: PointerEvent) {
+		if (!drag || e.pointerId !== drag.pointer) return;
+		if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 5) return;
+		drag.moved = true;
+		// arranged by hand: a card carried past the map's edge must not have the map framed anew under it
+		if (!drag.shift) touched = true;
+		carry(e.clientX, e.clientY);
 	}
+	$effect(() => () => {
+		follow.stop();
+		carry.stop();
+	});
 	async function unitUp(e: PointerEvent) {
 		if (!drag || e.pointerId !== drag.pointer) return;
+		carry.flush();
 		const d = drag;
 		drag = null;
 		if (!d.moved) {
@@ -422,7 +454,48 @@
 	const cells = $derived(mapCells(store.priming.value, ui.dock.isOpen(store.id) && ui.dock.at(store.id).active === viewTab('priming')));
 	const hereId = $derived(cells ? null : route.here);
 	const nextId = $derived(cells ? null : route.next);
+
+	/** The links as drawn, `held` by a card in hand. */
+	type Link = { p: Prereq; key: string; d: string; held: boolean };
+	const held = (a: string, b: string) => moved.has(a) || moved.has(b);
+	/** a module with a card in hand: its name sits over its topmost card */
+	const carried = (b: Band) => moved.size > 0 && b.units.some((u) => moved.has(u.id));
+	const links = $derived(
+		g.prereqs.flatMap((p): Link[] => {
+			const a = L.units.get(p.from);
+			const b = L.units.get(p.to);
+			const key = `${p.from}>${p.to}`;
+			return a && b ? [{ p, key, d: edgePath(a, b, L.ports.get(key)), held: held(p.from, p.to) }] : [];
+		})
+	);
+	/** The way from where you are to what is next, over the links it walks (or straight, with none between). */
+	type Walk = { key: string; d: string; back: boolean; direct: boolean; held: boolean };
+	const way = $derived.by((): Walk[] => {
+		if (!hereId || !nextId) return [];
+		const walks = steps.flatMap((s): Walk[] => {
+			const a = L.units.get(s.a);
+			const b = L.units.get(s.b);
+			return a && b ? [{ key: s.key, d: edgePath(a, b, L.ports.get(s.key)), back: s.back, direct: false, held: held(s.a, s.b) }] : [];
+		});
+		const h = L.units.get(hereId);
+		const n = L.units.get(nextId);
+		if (route.direct && h && n) walks.push({ key: 'direct', d: h.y <= n.y ? edgePath(h, n) : edgePath(n, h), back: h.y > n.y, direct: true, held: held(hereId, nextId) });
+		return walks;
+	});
 </script>
+
+{#snippet named(b: Band, i: number)}
+	<text class="module" x={b.label.x} y={b.label.y} style:fill={hues[i].label}>{chapterTitle(b.module)}</text>
+{/snippet}
+{#snippet drawn({ p, key, d }: Link)}
+	{@const hot = edgeSel === key || from === p.from || from === p.to}
+	<path class="edge" class:hot {d} marker-end={hot ? 'url(#arrow-on)' : 'url(#arrow)'} />
+{/snippet}
+{#snippet walked({ d, back, direct }: Walk)}
+	<path class="route-halo" {d} />
+	<path class="route" class:direct {d} />
+	<path class="route-flow" class:back {d} />
+{/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div
@@ -446,26 +519,36 @@
 	>
 		<canvas bind:this={glowCanvas} style:width={`${glowShown?.w ?? 0}px`} style:height={`${glowShown?.h ?? 0}px`}></canvas>
 	</div>
+	<!-- a card in hand takes its links and its module's name along, and a new link is drawn from it, on a sheet of their own the
+	     size of the view: they alone are drawn again as it moves, where the whole map's lines would be -->
+	{#if moved.size || link}
+		<svg class="carried" aria-hidden="true">
+			<g transform={`translate(${tx} ${ty}) scale(${k})`}>
+				{#each L.bands as b, i (b.module)}{#if carried(b)}{@render named(b, i)}{/if}{/each}
+				{#each links as l (l.key)}{#if l.held}{@render drawn(l)}{/if}{/each}
+				{#each way as w (w.key)}{#if w.held}{@render walked(w)}{/if}{/each}
+				{#if link}
+					{@const a = L.units.get(link.from)}
+					{#if a}<line class="linking" x1={a.x} y1={a.y + NODE_H / 2} x2={link.x} y2={link.y} />{/if}
+				{/if}
+			</g>
+		</svg>
+	{/if}
 	<div class="world" class:animate style:transform={`translate(${tx}px, ${ty}px) scale(${k})`}>
-		<svg class="lines" style:left={`${L.bounds.x - 40}px`} style:top={`${L.bounds.y - 40}px`} width={L.bounds.w + 80} height={L.bounds.h + 80} viewBox={`${L.bounds.x - 40} ${L.bounds.y - 40} ${L.bounds.w + 80} ${L.bounds.h + 80}`}>
+		<svg class="lines" style:left={`${sheet.x - 40}px`} style:top={`${sheet.y - 40}px`} width={sheet.w + 80} height={sheet.h + 80} viewBox={`${sheet.x - 40} ${sheet.y - 40} ${sheet.w + 80} ${sheet.h + 80}`}>
 			<defs>
 				<marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="head" /></marker>
 				<marker id="arrow-on" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L8,4 L0,8 z" class="head on" /></marker>
 			</defs>
-			{#each L.bands as b, i (b.module)}
-				<text class="module" x={b.label.x} y={b.label.y} style:fill={hues[i].label}>{chapterTitle(b.module)}</text>
-			{/each}
-			{#each g.prereqs as p (`${p.from}>${p.to}`)}
-				{@const a = L.units.get(p.from)}
-				{@const b = L.units.get(p.to)}
-				{#if a && b}
-					{@const key = `${p.from}>${p.to}`}
-					{@const hot = edgeSel === key || from === p.from || from === p.to}
-					<path class="edge" class:hot d={edgePath(a, b, L.ports.get(key))} marker-end={hot ? 'url(#arrow-on)' : 'url(#arrow)'} />
+			{#each L.bands as b, i (b.module)}{#if !carried(b)}{@render named(b, i)}{/if}{/each}
+			{#each links as l (l.key)}
+				{#if !l.held}
+					{@const { p, key, d } = l}
+					{@render drawn(l)}
 					<path
 						class="hit"
 						data-edge={key}
-						d={edgePath(a, b, L.ports.get(key))}
+						{d}
 						role="button"
 						tabindex="0"
 						aria-label={`${title(p.from)} comes before ${title(p.to)}. Delete removes this link.`}
@@ -485,33 +568,7 @@
 					/>
 				{/if}
 			{/each}
-			<!-- the way from where you are to what is next, over the edges it walks (or straight, with none between) -->
-			{#if hereId && nextId}
-				{#each steps as s (s.key)}
-					{@const a = L.units.get(s.a)}
-					{@const b = L.units.get(s.b)}
-					{#if a && b}
-						{@const d = edgePath(a, b, L.ports.get(s.key))}
-						<path class="route-halo" {d} />
-						<path class="route" {d} />
-						<path class="route-flow" class:back={s.back} {d} />
-					{/if}
-				{/each}
-				{#if route.direct}
-					{@const h = L.units.get(hereId)}
-					{@const n = L.units.get(nextId)}
-					{#if h && n}
-						{@const d = h.y <= n.y ? edgePath(h, n) : edgePath(n, h)}
-						<path class="route-halo" {d} />
-						<path class="route direct" {d} />
-						<path class="route-flow" class:back={h.y > n.y} {d} />
-					{/if}
-				{/if}
-			{/if}
-			{#if link}
-				{@const a = L.units.get(link.from)}
-				{#if a}<line class="linking" x1={a.x} y1={a.y + NODE_H / 2} x2={link.x} y2={link.y} />{/if}
-			{/if}
+			{#each way as w (w.key)}{#if !w.held}{@render walked(w)}{/if}{/each}
 		</svg>
 
 		{#each g.units as u (u.id)}
@@ -659,6 +716,14 @@
 		position: absolute;
 		overflow: visible;
 	}
+	.carried {
+		position: absolute;
+		inset: 0;
+		inline-size: 100%;
+		block-size: 100%;
+		pointer-events: none;
+		will-change: transform;
+	}
 	.glow {
 		position: absolute;
 		inset-block-start: 0;
@@ -726,10 +791,15 @@
 		stroke: var(--dx-accent-ink);
 		stroke-width: 3;
 		stroke-dasharray: 2 22;
-		animation: route-flow 1.4s linear infinite;
+		/* a pixel at a time: the map is drawn again at each step, and between pixels there is nothing to see */
+		animation: route-flow 1.4s steps(24) infinite;
 	}
 	.route-flow.back {
 		animation-direction: reverse;
+	}
+	/* the dots rest while the map or a card is dragged: each of their steps draws the map again */
+	.map:active .route-flow {
+		animation-play-state: paused;
 	}
 	@keyframes route-flow {
 		to {
@@ -811,10 +881,12 @@
 		outline: 1px dashed var(--dx-ink);
 		outline-offset: 4px;
 	}
+	/* in hand: a layer of its own, which moves without the map being drawn again */
 	.unit.dragging {
 		cursor: grabbing;
 		box-shadow: 0 16px 36px -12px oklch(0 0 0 / 0.7);
 		z-index: 2;
+		will-change: transform;
 	}
 	/* known, not proven yet */
 	.unit.knew {
