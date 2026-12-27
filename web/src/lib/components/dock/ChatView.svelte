@@ -432,12 +432,6 @@
 		/* wide math scrolls inside its block instead of widening the column */
 		grid-template-columns: minmax(0, 1fr);
 		gap: 8px;
-		/* as tall as last seen while it is skipped (below) */
-		contain-intrinsic-block-size: auto 240px;
-	}
-	/* while the dock's edge is dragged, only the messages in view are laid out and drawn again at each step */
-	:global(.dock.dragging) .msg {
-		content-visibility: auto;
 	}
 	/* your side of the chat: a prompt line, a › in the chat colour (Profile → Look) before your words, no bubble */
 	.you {
