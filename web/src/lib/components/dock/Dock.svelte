@@ -5,7 +5,7 @@
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import Columns2 from '@lucide/svelte/icons/columns-2';
 	import Maximize2 from '@lucide/svelte/icons/maximize-2';
-	import { flushSync, untrack } from 'svelte';
+	import { untrack } from 'svelte';
 	import Button from '#lib/dx/Button.svelte';
 	import Orbit from '#lib/dx/Orbit.svelte';
 	import { dissolve } from '#lib/dx/dither.ts';
@@ -154,12 +154,8 @@
 	let slid = $state(0);
 	const keep = keepUp(
 		(to) => {
-			const start = performance.now();
 			if (to.size === 'side') ui.dock.setWidth(store.id, to.width);
 			else if (to.size !== d.size) ui.dock.resize(store.id, to.size);
-			flushSync();
-			void el!.offsetWidth; // asking for it is what lays the page out
-			return performance.now() - start;
 		},
 		(to) => (slid = to ? el!.offsetWidth - to.width : 0)
 	);
